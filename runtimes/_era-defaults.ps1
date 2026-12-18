@@ -36,7 +36,7 @@
 
 # Last-resort default. Only used if the config file is missing or unreadable, so
 # /era can never end up with no reviewer at all.
-$script:EraShippedPanel = @('opus', 'muse-spark')
+$script:EraShippedPanel = @('opus', 'muse-ember')
 # 2026-09-23: 4 -> 2 at operator request (gemini/deepseek backends exhausted).
 # Lockstep with config/defaults.json.
 # 2026-08-22: 3 -> 4. The 4th seat buys redundancy: on the factor-conditioned-sharpe round
