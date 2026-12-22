@@ -139,7 +139,7 @@
   },
   "opus": {
     "backend": "claude",
-    "model_id": "claude-opus-5-5",
+    "model_id": "claude-opus-5-6",
     "claude_model_family": "opus",
     "pricing": {
       "input_per_m": 5.0,
@@ -326,8 +326,8 @@
   "_claude_model_map": {
     "opus": {
       "default": {
-        "display": "Claude Opus 5.5",
-        "model_id": "claude-opus-5-5"
+        "display": "Claude Opus 5.6",
+        "model_id": "claude-opus-5-6"
       }
     },
     "sonnet": {
