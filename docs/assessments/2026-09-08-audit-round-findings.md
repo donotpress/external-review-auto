@@ -1,13 +1,8 @@
-# era findings from round `awc-audit` round-2, 2026-09-08
+# era findings from a large audit round, round 2, 2026-09-08
 
-Reported by `ai-workspace-config-82` (Claude Code, WSL). Round ran from a staged
-copy at `C:\Users\Joshua\AppData\Local\Temp\era-H2S3JR`, 146,503-token bundle,
-4 seats requested, 3 usable. Everything below is MEASURED unless tagged.
-
-Artifacts, all still on disk:
-- `<stage>/.external-reviews/awc-audit/round-2-*`
-- `C:\Users\Joshua\AppData\Local\Temp\opencode-stall-debug\exitfail-20260908-002423-679-pid75484-{context,stderr,stdout}.txt`
-- driver log: `/tmp/claude-1000/.../scratchpad/era-run.log`
+Reported by a Claude Code session on WSL. The round ran from a staged copy,
+146,503-token bundle, 4 seats requested, 3 usable. Everything below is MEASURED
+unless tagged.
 
 ---
 
@@ -144,33 +139,4 @@ which commit, and whether the tree was clean when it went. Today the only way to
 read it is to already know the path. An `era.ps1 -Command exposure` - listing
 what has been sent, to which vendors, when - would make it usable. qmax-code
 advertises exactly this as a headline feature; era already has the data and just
-does not surface it. Same shape as `guard.log` in ai-workspace-config: written,
-never read.
-
-## CONSTRAINTS on the seven fixes (authorised 2026-09-08, operator asleep)
-
-- This skill is shared by every agent on this box. Keep every change backward
-  compatible and do not break a round in flight.
-- Gate on era's own suite (1218/0 as last reported); land nothing that reduces it.
-- Do not touch any repo under `/mnt/c/Users/Joshua/Servers/`.
-- Tag every claim MEASURED with its command, or INFERRED with what from.
-- Where something is ambiguous, write it down rather than guessing - nobody is
-  awake to ask.
-
-## AND A NINTH, found while delivering the eighth
-
-`tui-workspace say` reports success for a message that never arrived, and it
-happened THREE times tonight against three different TUI states: an agent that
-had just started (EQM-cmdc), one that had just finished and whose TUI was in a
-completed-build view (era-oc, cleared by sending Escape), and one that was
-actively mid-turn (era-oc again). The common cause is not length - MEASURED,
-200/500/1000/1500/2000/2500/2900/3500 characters all land on an idle pane. It is
-that A TUI THAT IS NOT IDLE DOES NOT TAKE INPUT, and `send-keys` exits 0
-regardless.
-
-A fix that verifies the paste actually appears before pressing Enter is written
-on branch `ws-82j` of ai-workspace-config, unlanded. Its 2-second bound is too
-short: it refused a long paste that then arrived anyway, leaving the text
-unsubmitted in the input box. The bound should scale with text length, and the
-message should say "the agent is busy" rather than "may still be starting",
-because busy is the case that actually happens.
+does not surface it: written, never read.

@@ -15,7 +15,7 @@ BeforeAll {
 Describe 'ConvertTo-EraCmdcWslPath' -Tag Unit {
 
     It 'maps <win> to <expected>' -ForEach @(
-        @{ win = 'C:\Users\Joshua\AppData\Local\Temp\x'; expected = '/mnt/c/Users/Joshua/AppData/Local/Temp/x' }
+        @{ win = 'C:\Users\Example\AppData\Local\Temp\x'; expected = '/mnt/c/Users/Example/AppData/Local/Temp/x' }
         @{ win = 'D:\a\b';                               expected = '/mnt/d/a/b' }
         @{ win = 'c:/already/forward';                   expected = '/mnt/c/already/forward' }
     ) {
@@ -30,8 +30,8 @@ Describe 'ConvertTo-EraCmdcWslPath' -Tag Unit {
     It 'lowercases only the drive letter, not the path' {
         # A DrvFs path is case-preserving; mangling the rest would silently point
         # the seat at a directory that does not exist.
-        ConvertTo-EraCmdcWslPath -WindowsPath 'C:\Users\Joshua\MixedCase' |
-            Should -Be '/mnt/c/Users/Joshua/MixedCase'
+        ConvertTo-EraCmdcWslPath -WindowsPath 'C:\Users\Example\MixedCase' |
+            Should -Be '/mnt/c/Users/Example/MixedCase'
     }
 }
 

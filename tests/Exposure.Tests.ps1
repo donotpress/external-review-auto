@@ -55,7 +55,7 @@ BeforeAll {
             previous_round = $null; git_dirty = @(); topic_slug = 'beta'
             timestamp = '2026-09-07T00:00:00Z'; git_clean = $true
             source_hashes = @{}
-            staged = $true; staged_from_repo = '/home/joshua/ai-workspace-config'
+            staged = $true; staged_from_repo = '/home/<user>/my-repo'
             staged_from_head = 'd1548f9abc123d1548f9abc123d1548f9abc1'
             staged_from_branch = 'main'; staged_from_dirty = '0'
             staged_from_resolvable = $true

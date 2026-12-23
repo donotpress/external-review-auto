@@ -105,7 +105,7 @@ function Invoke-EraTmuxScript {
         `bash -c`. Measured 2026-09-06, that shell was found three times over,
         each looking like a different bug:
 
-          * `wslpath -u C:\Users\Joshua` returned `C:UsersJoshua` -- backslashes
+          * `wslpath -u C:\Users\<user>` returned `C:Users<user>` -- backslashes
             eaten as escapes.
           * `list-windows -F #{window_name}` failed with "-F expects an
             argument" -- `#` began a COMMENT and swallowed the format string.
@@ -507,10 +507,10 @@ function Invoke-TmuxReview {
                 # KILL THE WINDOW, PAUSE, THEN THE SERVER -- the pause is the
                 # fix, not politeness. A dying agent's last hooks fire after its
                 # pane closes: with the server already gone they hit a dead
-                # socket, and agent-signal records `set-failed` in the SHARED
-                # ~/.local/state/tui-workspace/agent-signal.log that
-                # `tui-workspace check` gates pushes on, for every repo on this
-                # box. A peer session had a push refused by exactly that.
+                # socket, and a workspace manager's completion hook records
+                # `set-failed` in its SHARED log, which that manager checks
+                # before allowing a push from any repo on the machine. Another
+                # session had a push refused by exactly that.
                 #
                 # Three seconds of a live server absorbs those signals: they land
                 # on era's own window options, which nothing reads, and the server

@@ -274,7 +274,7 @@ $eraStartUtc = [datetime]::UtcNow
 
 # .ProviderPath, NOT .Path. For a UNC working directory PowerShell's .Path is
 # PROVIDER-QUALIFIED - measured 2026-09-04 in
-# \\wsl.localhost\Ubuntu\home\joshua\ai-workspace-config, .Path is
+# \\wsl.localhost\Ubuntu\home\<user>\my-repo, .Path is
 # `Microsoft.PowerShell.Core\FileSystem::\\wsl.localhost\...` while
 # .ProviderPath is the bare UNC path. Every .NET file API treats that prefix as
 # a RELATIVE path and fails, and Reserve-ReviewRound's

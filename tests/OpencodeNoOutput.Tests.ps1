@@ -8,7 +8,7 @@
 # things a retry cannot fix). But THIS shape -- exit -1 with zero stdout
 # bytes -- means the model never emitted anything: same dead-transport class
 # as agy-stream-interrupted, and a REST re-dispatch can plausibly succeed.
-# (Same shape measured 2026-09-04 direction-paths round 2, 124 KB bundle.)
+# (Same shape measured 2026-09-04 sample-topic round 2, 124 KB bundle.)
 #
 # Narrow on purpose: exit -1 WITH output bytes keeps its free-text error
 # (died mid-answer is a different fact). Only the zero-output shape codes.

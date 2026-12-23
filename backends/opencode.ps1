@@ -1263,7 +1263,7 @@ function Invoke-OpencodeReview {
     #   control  : a console started from session 1 drew a window immediately,
     #              so the instrument can see consoles
     #   subject  : 150s of sampling -> ONE new console, and it belonged to an
-    #              unrelated pm2-broker task, not to anything launched via WSL
+    #              unrelated background service, not to anything launched via WSL
     #   incidental control: a mutation sweep was launching .venv python through
     #              WSL every ~40s throughout that window. ZERO consoles.
     #
@@ -1767,7 +1767,7 @@ function Invoke-OpencodeReview {
         # $snapshotPartialAndDebug. This one does not, because it is reached when
         # the CHILD died on its own: no detector tripped, opencode exited with a
         # non-zero code (or exited clean with nothing parseable), and era only
-        # noticed afterwards. Measured on direction-paths-2026-09-04 round 2:
+        # noticed afterwards. Measured on sample-topic-2026-09-04 round 2:
         # deepseek-flash on the read-tool path, 124,188-byte bundle, ran 570.5s,
         # emitted three "Read <bundle>" tool lines and no review, exit -1. The
         # stall threshold for that round was ~620.9s, so the detector was right

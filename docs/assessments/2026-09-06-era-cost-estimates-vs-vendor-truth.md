@@ -119,14 +119,14 @@ Three defects were caught during validation, each of which had produced a clean,
 plausible-looking number:
 
 1. **Two opencode databases.** era spawns the **Windows** opencode
-   (`C:/Users/Joshua/.local/share/opencode/`); the WSL binary uses
-   `/home/joshua/.local/share/opencode/`. The first version read only the WSL one
+   (`C:/Users/<user>/.local/share/opencode/`); the WSL binary uses
+   `/home/<user>/.local/share/opencode/`. The first version read only the WSL one
    and reported **zero sessions** for every round — while correctly finding
    sessions from an earlier day, which is the only reason the zero was not
    believed. A tmux-transported seat would run the WSL opencode, so an A/B reader
    that knows one database would silently report nothing for one arm.
 2. **Aliased project directories.** `~/.claude/projects` holds both
-   `-mnt-c-Users-Joshua-…` and `-mnt-c-users-joshua-…`, two symlinks resolving to
+   `-mnt-c-Users-<user>-…` and `-mnt-c-users-<user>-…`, two symlinks resolving to
    the same Windows directory. Globbing over names counted every claude
    transcript twice and reported `AMBIGUOUS (2 transcripts)` for a seat that ran
    once. Fixed by deduping on `realpath`.

@@ -12,8 +12,8 @@ So usage is read from the vendors' own records instead:
   * claude    -> ~/.claude/projects/<mangled-cwd>/<uuid>.jsonl, per-turn `usage`
 
 TWO DATABASES, NOT ONE. era spawns the WINDOWS opencode, which stores under
-C:/Users/Joshua/.local/share/opencode. A tmux-transported seat would run the WSL
-opencode, which stores under /home/joshua/.local/share/opencode. A reader that
+C:/Users/<user>/.local/share/opencode. A tmux-transported seat would run the WSL
+opencode, which stores under /home/<user>/.local/share/opencode. A reader that
 knows only one would report zero for one arm of the A/B and look clean doing it.
 Both are searched, and which one answered is reported.
 
@@ -27,7 +27,8 @@ The db is opened read-only and IS NOT COPIED: the Windows one is 5.2 GB.
 import argparse, datetime as dt, glob, json, os, sqlite3, sys
 
 OPENCODE_DBS = [
-    ("windows", "/mnt/c/Users/Joshua/.local/share/opencode/opencode.db"),
+    # Globbed, never named: every Windows profile visible from WSL.
+    *[("windows", p) for p in sorted(glob.glob("/mnt/c/Users/*/.local/share/opencode/opencode.db"))],
     ("wsl",     os.path.expanduser("~/.local/share/opencode/opencode.db")),
 ]
 CLAUDE_PROJECTS = os.path.expanduser("~/.claude/projects")
@@ -85,7 +86,7 @@ def claude_turns(lo_ms, hi_ms, dir_sub):
     backends/claude.ps1), not model work.
     """
     # DEDUPE BY REALPATH. Measured: ~/.claude/projects holds BOTH
-    # `-mnt-c-Users-Joshua-...` and `-mnt-c-users-joshua-...`, two symlinks that
+    # `-mnt-c-Users-<user>-...` and `-mnt-c-users-<user>-...`, two symlinks that
     # resolve to the same Windows-side directory. Globbing over names counts every
     # transcript twice and reports `AMBIGUOUS (2 transcripts)` for a seat that ran
     # exactly once -- an instrument artifact indistinguishable, in the output,

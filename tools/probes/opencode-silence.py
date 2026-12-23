@@ -58,7 +58,7 @@ VISIBLE = {"text", "tool"}
 
 # cwds era dispatches into. Everything else in the database is an interactive or
 # /dispatching-to-minimax session against a real repo.
-ERA_CWD = re.compile(r"era-wire-|era-repro|era-probe|era-r\d|awc-era|eqm-era-review|oc-concurrency", re.I)
+ERA_CWD = re.compile(r"era-wire-|era-repro|era-probe|era-r\d|\w+-era\b|\w+-era-review|oc-concurrency", re.I)
 
 
 def load(db):

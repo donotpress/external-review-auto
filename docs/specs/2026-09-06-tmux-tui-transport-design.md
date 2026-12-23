@@ -69,7 +69,7 @@ where used.
 | M10 | `claude`'s two permission flags differ | `claude --help` | `--allow-dangerously-skip-permissions` *enables the option*; `--dangerously-skip-permissions` *bypasses* |
 | M11 | A Windows exe launched from WSL keeps its cwd only from a DrvFs dir | `cmd.exe /c cd` from the repo vs `/tmp` | `C:\Users\...` vs `UNC paths are not supported` |
 | M12 | `agy` is off the WSL PATH but reachable by absolute path | `command -v agy` → miss; `agy.exe --version` → `1.1.27` | `interop.appendWindowsPath=false` |
-| M13 | `tui-workspace`'s completion signal is an external per-agent hook | source: `@agent_busy_at` "written ONLY by agent-signal" | era would depend on a hook it does not own |
+| M13 | A workspace manager's completion signal is an external per-agent hook | source: its busy marker is written only by that hook | era would depend on a hook it does not own |
 
 `claude` and `opencode` are both WSL-native, so M7-M9 were run in the
 environment the seats will run in. `agy` is not, which is why it is out of scope.
@@ -299,7 +299,7 @@ claim than revision 2 made and the one the evidence supports.
 ### 5.5 Server, session, window lifecycle, and reaping
 
 - **era's own tmux server, on a per-run socket: `tmux -L era-<hostpid>`** (§2.3),
-  invisible to `tui-workspace`, which addresses its own `$SESSION` on the default
+  invisible to a workspace manager, which addresses its own session on the default
   socket. A socket per era process means two concurrent runs cannot see, share,
   or destroy each other's server — which is what let the window-naming scheme
   below lose its `<hostpid>` component.
@@ -313,7 +313,7 @@ claim than revision 2 made and the one the evidence supports.
     windows.
 
   It is matched by exact name and excluded from every seat-presence test.
-- **era does not use `tui-workspace`** — 123 KB era does not own, untested by
+- **era does not use the workspace manager** — 123 KB era does not own, untested by
   era, and M13 shows its completion signal comes from a hook installed outside
   era. era's calls are `new-session -A -d` (`-A` so an existing session attaches
   rather than erroring), `new-window`, `list-windows -F`, `kill-window`.
@@ -453,7 +453,7 @@ mechanism and a threshold whose validity does not transfer. **So it is deleted.*
 exit when its turn ends — it sits at a prompt — so a seat that finishes *without*
 writing the canary (answered in chat, refused, stopped after a partial write)
 would burn the **full `$TimeoutSec`**. Revisions 3-5 accepted that cost, reasoning
-that no signal was available without pane text (§11.5) or the `agent-signal` hook
+that no signal was available without pane text (§11.5) or the external completion hook
 era does not own (M13).
 
 **That reasoning conflated two claims and revision 6 corrects it.** M13's finding

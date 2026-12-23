@@ -21,7 +21,7 @@ error naming a shell you never invoked:
 
 | What you see | What is happening |
 |---|---|
-| `wslpath -u 'C:\Users\Joshua\AppData'` → `C:UsersJoshuaAppData`, exit 1 | bash ate the backslashes as escapes. Forward slashes survive |
+| `wslpath -u 'C:\Users\<user>\AppData'` → `C:Users<user>AppData`, exit 1 | bash ate the backslashes as escapes. Forward slashes survive |
 | `tmux list-windows -F '#{window_name}'` → `-F expects an argument` | bash read `#` as a **comment** and dropped the rest of the line |
 | A command passed as `sh -c 'a; b'` dies instantly | it is re-parsed by a *second* shell |
 | An argument containing `"$@"` arrives empty | .NET's `ProcessStartInfo` adds its **own** Windows-style quoting on top of whatever you added |

@@ -5,7 +5,7 @@
 # The 2026-08-31 A/B that cleared concurrency tested ~13s runs -- long
 # review runs holding the DB for minutes are a different regime the test
 # never covered, so it does not refute this. Windows binary verified:
-# `opencode db path` -> C:\Users\Joshua\.local\share\opencode\opencode.db,
+# `opencode db path` -> C:\Users\<user>\.local\share\opencode\opencode.db,
 # and with XDG_DATA_HOME set -> <that>/opencode/opencode.db (no spend).
 #
 # Design: temp dirs + auth.json copy per seat, XDG vars on the CHILD env

@@ -30,11 +30,11 @@ trigger: /external-review-auto
 
 | Backend | Install command | Reviewer presets |
 |---|---|---|
-| **agy** (antigravity CLI) | Platform-specific (see agy docs) | `gemini` (Gemini 3.8 Flash, **in the default panel**), `gemini-pro-high`, `gemini-pro-low`, `gemini-flash-35` |
-| **Claude Code CLI** | `npm install -g @anthropic-ai/claude-code` | `opus`, `sonnet`, `haiku` |
-| **opencode** | opencode install | `minimax`, `deepseek` |
+| **agy** (antigravity CLI) | Platform-specific (see agy docs) | `gemini` (Gemini 3.8 Flash), `gemini-pro-high`, `gemini-pro-low`, `gemini-flash-35` |
+| **Claude Code CLI** | `npm install -g @anthropic-ai/claude-code` | `opus` (**in the default panel**), `sonnet`, `haiku` |
+| **opencode** | opencode install | `muse-ember` (**in the default panel**), `minimax`, `deepseek` |
 
-**Direct REST (no API key required — pure HTTPS):**
+**Direct REST (API key required — pure HTTPS):**
 
 | Backend | API key env var | Reviewer presets |
 |---|---|---|
@@ -63,7 +63,7 @@ agy all resolve the same default regardless of shell, environment or working
 directory.
 
 ```json
-{ "reviewer": ["gemini", "opus", "deepseek-flash", "muse-spark"] }
+{ "reviewer": ["opus", "muse-ember"] }
 ```
 
 Precedence, highest first: explicit `-Reviewer` -> `$env:ERA_DEFAULT_REVIEWER`
@@ -72,23 +72,16 @@ fallback panel that is never empty.
 
 Change it with `/era set default <names>` (accepts a panel), or edit the file.
 
-> **Default reviewers (a 4-model panel, run simultaneously):** a bare `/era` with no
-> `-Reviewer` dispatches **`gemini,opus,deepseek-flash,muse-spark`** — Gemini 3.8
-> Flash (agy), Claude Opus 5 (claude CLI), DeepSeek V4 Flash (New) (opencode-go) and
-> Muse Spark 1.3 Contributor (opencode-go). Cross-vendor on purpose: in round 11 one
-> reviewer reviewed the wrong subject entirely while another found a real shipped
-> regression, so a single reviewer is a single point of failure whichever one you
-> pick. Cost is dominated by Opus (~USD 5 / USD 25 per M vs ~USD 0.3, ~USD 0.14 and ~USD 0.10) — pass
-> `-Reviewer gemini` for a cheap single run.
+> **Default reviewers (a 2-model panel, run simultaneously):** a bare `/era` with no
+> `-Reviewer` dispatches **`opus,muse-ember`** — Claude Opus 5.6 (claude CLI) and
+> Muse Ember 1.1 (opencode-go). Cross-vendor on purpose: a single reviewer is a
+> single point of failure whichever one you pick. Cost is dominated by Opus
+> (~USD 5 / USD 25 per M vs ~USD 0.1 / USD 0.2) — pass `-Reviewer muse-ember` for a
+> cheap single run.
 >
-> The 4th seat was `ox-alpha` from 2026-08-22 until 2026-08-26, when opencode stopped
-> offering that model entirely — so a bare `/era` would have been dispatching a
-> reviewer that cannot run. A registry `retired` flag and a test now keep a withdrawn
-> model out of the default panel. On 2026-09-05 the preset was **deleted**: `retired`
-> turned out to be read by nothing at runtime, only by two test files, so an explicit
-> `-Reviewer ox-alpha` still dispatched, spawned an opencode process, and failed at the
-> vendor rather than at era. The flag keeps a withdrawn model out of the *default panel*;
-> it does not make one fail loudly on request, and the note claiming otherwise was wrong.
+> `muse-spark` is retired (opencode withdrew the model on 2026-12-17). A registry
+> `retired` flag and a test keep a withdrawn model out of the *default panel*; it
+> does not make one fail loudly when requested by name.
 > **The single-reviewer fallback still adapts to what's installed:** if
 > agy isn't available, `/era` auto-selects the first usable backend by preference
 > (`gemini-pro-low` → `sonnet` → `deepseek` → `gemini-api`) instead of erroring, and
@@ -223,7 +216,7 @@ pwsh "<skill-root>/runtimes/resolve.ps1" "<user input>"
 | `deepseek` (bare, no variant) | `{"Reviewer":"deepseek-flash"}` — **DeepSeek V4 Flash (New)** is the family default (2026-08-03) |
 | `deepseek pro` / `deepseek v4 pro` | `{"Reviewer":"deepseek"}` — the `deepseek` preset is `opencode-go/deepseek-v4-pro` |
 | `console-bugs use opus` | `{"Reviewer":"opus","TopicSlug":"console-bugs"}` |
-| (bare / empty) | `{"Reviewer":"gemini,opus,deepseek-flash,muse-spark"}` (the default panel) |
+| (bare / empty) | `{"Reviewer":"opus,muse-ember"}` (the default panel) |
 | unmatched/ambiguous | `{"error":"unresolved","input":"<raw>"}` |
 
 Parse the JSON, then forward the keys as `era.ps1` flags (`-Reviewer`, `-Model`, `-TopicSlug`).
@@ -325,7 +318,7 @@ When round N's response contains critical issues:
 | `--doctor` | `-Doctor` | Preflight only: report prereq + backend status (with fix commands) and exit. No dispatch, no install. |
 | `--preflight-only` | `-PreflightOnly` | Build the bundle, run **every** gate (broad scope, dirty tree, per-seat delivery ceilings, cost estimate, blind-seat strip), then stop **before dispatching**. Exit 0, nothing sent, nothing spent. Answers "what would this round cost and would every seat fit?". **Use the flag, not the env var, from WSL** — see `ERA_PREFLIGHT_ONLY` below for why. Unlike `-Doctor`, this exercises the real bundle. |
 | `--mode assessment` | `-Mode assessment` | No spec file required; reviews arbitrary code |
-| `--reviewer <name>` | `-Reviewer <name>` | Comma-separated for multi-reviewer: `gemini,opus`. Default (omitted) = `gemini,opus,deepseek-flash,muse-spark` — Gemini 3.8 Flash + Opus 5 + DeepSeek V4 Flash (New) + Muse Spark 1.3 Contributor, dispatched simultaneously |
+| `--reviewer <name>` | `-Reviewer <name>` | Comma-separated for multi-reviewer: `gemini,opus`. Default (omitted) = `opus,muse-ember` — Claude Opus 5.6 + Muse Ember 1.1, dispatched simultaneously |
 | `--model <hint>` | `-Model <hint>` | Override model: `"gemini 3.1 pro"`, `"deepseek v4 pro"` |
 | `--provider <name>` | `-Provider <name>` | Force a specific opencode provider |
 | `--include <path1,path2>` | `-IncludeFiles path1,path2` | Specific files to bundle (curated by LLM) |
@@ -402,7 +395,7 @@ pwsh ~/.claude/skills/external-review-auto/runtimes/era.ps1 -Command update-mode
 # Exposure receipts: what source left this machine, to whom, when (no dispatch)
 pwsh ~/.claude/skills/external-review-auto/runtimes/era.ps1 -Command exposure
 
-# Default: auto-detect topic, and the 4-reviewer panel (gemini,opus,deepseek-flash,muse-spark) run simultaneously
+# Default: auto-detect topic, and the default panel (opus,muse-ember) run simultaneously
 pwsh ~/.claude/skills/external-review-auto/runtimes/era.ps1
 
 # Explicit topic, Claude Sonnet

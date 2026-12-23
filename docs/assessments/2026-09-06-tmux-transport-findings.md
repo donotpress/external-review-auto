@@ -69,7 +69,7 @@ boundary no document describes.
 
 | symptom | cause |
 |---|---|
-| `wslpath -u C:\Users\Joshua` → `C:UsersJoshua` | bash ate backslashes as escapes |
+| `wslpath -u C:\Users\<user>` → `C:Users<user>` | bash ate backslashes as escapes |
 | `list-windows -F #{window_name}` → "-F expects an argument" | bash read `#` as a comment |
 | watchdog died instantly, taking the server | tmux JOINS command args and re-runs them through `sh`, so `-- /bin/sh -c 'sleep N'` became `sh -c sleep` |
 | an argument with `"$@"` arrived empty | .NET adds its own Windows quoting on top of the single-quoting I added to fix the first two |

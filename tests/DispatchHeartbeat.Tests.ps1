@@ -8,7 +8,7 @@
 #
 #   bulk-refresh-vpn-headless r1/r2 (2026-09-02) -- the driver read the silence as
 #     death and re-dispatched while r1 was still running. Both seats paid twice.
-#   direction-paths-2026-09-04 r1 -- the dispatcher was reaped by its launcher's
+#   sample-topic-2026-09-04 r1 -- the dispatcher was reaped by its launcher's
 #     tool timeout (nohup & under a 120s tool call, process group reaped) at
 #     ~01:21. Nothing recorded it. Establishing merely WHEN it died took process
 #     forensics plus an argument from the survival of round-1-claim.json, because

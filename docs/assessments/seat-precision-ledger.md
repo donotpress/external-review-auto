@@ -70,7 +70,7 @@ as the more informative ones as data accumulates.
 
 ---
 
-## 2026-09-04 · `direction-paths-2026-09-04` rounds 2–3 · availability, not precision
+## 2026-09-04 · `sample-topic-2026-09-04` rounds 2–3 · availability, not precision
 
 These two rounds produced **no findings about era** — they were era pointed at
 another repo — so there are no verdict rows. What they produced is the other half

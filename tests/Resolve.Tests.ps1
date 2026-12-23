@@ -89,7 +89,7 @@ Describe 'Resolve-ModelFromHint (Layer-2 extraction, D.0)' {
         # hint door and the preset door must name the SAME model. The literal
         # is kept alongside it so both tables going stale together still fails.
         $r = Resolve-ModelFromHint -Hint 'opus' -Registry $script:Registry
-        $r.ModelId  | Should -BeExactly 'claude-opus-5-5'
+        $r.ModelId  | Should -BeExactly 'claude-opus-5-6'
         $r.ModelId  | Should -BeExactly $script:Registry.opus.model_id
         $r.Provider | Should -BeExactly 'claude'
     }
@@ -580,7 +580,7 @@ Describe 'resolve.ps1 2026-06-10 hardening (P1)' {
         $r.Reviewer | Should -BeExactly 'gemini-pro-low'
     }
 
-    It '"default panel minus deepseek" is a topic, not set-default (awc 2026-09-15)' {
+    It '"default panel minus deepseek" is a topic, not set-default (field report 2026-09-15)' {
         # The bare-"default" head used to feed ANY tail into reviewer
         # resolution, so tail [panel, minus, deepseek] matched the deepseek
         # branch and emitted {Command:set-default, Reviewer:deepseek-flash} --

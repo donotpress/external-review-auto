@@ -59,7 +59,7 @@ def discover_roots(argv):
     bases = []
     for h in homes:
         bases += [h] + [os.path.join(h, sub) for sub in
-                        ("Servers", "src", "code", "projects", "repos",
+                        ("src", "code", "projects", "repos",
                          os.path.join(".claude", "skills", "external-review-auto"),
                          os.path.join(".commandcode", "skills", "external-review-auto"))]
     for base in bases:

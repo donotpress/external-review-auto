@@ -169,10 +169,10 @@ function Get-ClaudeFirstBytePlan {
         `claude --print` in text mode emits nothing until the answer is
         complete (MEASURED 2026-09-15: haiku 600-word probe, 38 polls, 37 at
         0B, first byte 19.0s = exit 19.0s; 11 instrumented opus successes all
-        land first-byte within ~2-6s of exit, incl. agent-inbox r4 at
+        land first-byte within ~2-6s of exit, incl. one review round at
         299.37/300.0s, 0.6s from the old kill). So the "first-byte" deadline
         is effectively a TOTAL-response cap and a flat 300s kills healthy
-        slow reviews (awc-system-audit round 2/3, wall 301.9s, first_byte
+        slow reviews (a large audit, round 2/3, wall 301.9s, first_byte
         null, claude-no-output).
 
         Same rule the opencode adapter enforces: an adapter cannot grant
@@ -586,7 +586,7 @@ function Invoke-ClaudeReview {
         WallClockSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
         # Spawn-to-first-byte seconds (null when nothing arrived). CALIBRATED
         # 2026-09-15: text-mode first byte trails exit by ~2-6s (11 successes;
-        # agent-inbox r4 299.37/300.0s missed the old flat 300s by 0.6s), so the
+        # one round at 299.37/300.0s missed the old flat 300s by 0.6s), so the
         # bound is now the attempt budget minus margin (Get-ClaudeFirstBytePlan),
         # overridable via ERA_CLAUDE_FIRST_BYTE_SEC. FirstBytePlanSec records
         # the bound this attempt used; OutputFormat records text/stream-json.

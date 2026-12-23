@@ -26,7 +26,7 @@ I wrote that from reading the code. I did not run it.
 ## What is actually true
 
 **The archive was MOVED by a different session**, at 19:13 the same day, and it
-left a note in the repository root saying so:
+left a note in the repository root saying so (since removed from the tree):
 
 ```
 .external-reviews-MOVED.txt

@@ -28,7 +28,7 @@ over a UNC path.
 PATH; it is reached by absolute path.
 
 ```
-$ AGY=/mnt/c/Users/Joshua/AppData/Local/agy/bin/agy.exe
+$ AGY=/mnt/c/Users/<user>/AppData/Local/agy/bin/agy.exe
 $ "$AGY" --version          → 1.1.27          exit 0
 $ "$AGY" --help             → full usage      exit 0
 $ "$AGY" models             → 14 models       exit 0
@@ -40,14 +40,14 @@ This is the fact era's refusal rests on, re-measured here with a control that
 returns the other answer:
 
 ```
-$ ( cd /home/joshua/era-interop-probe && /mnt/c/Windows/System32/cmd.exe /c cd )
-'\\wsl.localhost\Ubuntu\home\joshua\era-interop-probe'
+$ ( cd /home/<user>/era-interop-probe && /mnt/c/Windows/System32/cmd.exe /c cd )
+'\\wsl.localhost\Ubuntu\home\<user>\era-interop-probe'
 CMD.EXE was started with the above path as the current directory.
 UNC paths are not supported.  Defaulting to Windows directory.
 C:\Windows
 
-$ ( cd /mnt/c/Users/Joshua && /mnt/c/Windows/System32/cmd.exe /c cd )   # control
-C:\Users\Joshua
+$ ( cd /mnt/c/Users/<user> && /mnt/c/Windows/System32/cmd.exe /c cd )   # control
+C:\Users\<user>
 ```
 
 Confirms M11 in `docs/specs/2026-09-06-tmux-tui-transport-design.md`, measured
@@ -59,7 +59,7 @@ The limitation is on the working directory, not on file access. This is the
 distinction the whole question turns on, and it had not been separated before:
 
 ```
-$ cmd.exe /c type '\\wsl.localhost\Ubuntu\home\joshua\era-interop-probe\src\widget.py'
+$ cmd.exe /c type '\\wsl.localhost\Ubuntu\home\<user>\era-interop-probe\src\widget.py'
 # era interop probe fixture
 SECRET_CANARY = "CANARY-9K4T-LINUX-HOME"
 ...                                              exit 0
@@ -77,10 +77,10 @@ run against a 22,522-byte, 301-file repomix bundle at a UNC path, with the
 process launched from a Linux cwd:
 
 ```
-$ ( cd /home/joshua/era-interop-probe && "$AGY" --dangerously-skip-permissions \
+$ ( cd /home/<user>/era-interop-probe && "$AGY" --dangerously-skip-permissions \
       --model gemini-3.8-flash-high --print-timeout 240s --print \
       "[Run ID: PROBE-7f3a] The review bundle is the file at \
-       \\wsl.localhost\Ubuntu\home\joshua\era-interop-probe\bundle.xml. Read it, then ..." )
+       \\wsl.localhost\Ubuntu\home\<user>\era-interop-probe\bundle.xml. Read it, then ..." )
 
 CANARY=CANARY-9K4T-LINUX-HOME
 FILES=301
@@ -145,7 +145,7 @@ in production code, which are coupling whether or not they sit behind a gate:
 So the honest summary is: the *hard architectural* objection (a Windows-only
 backend that cannot be driven from Linux) **does not exist**, and what remains is
 a real but ordinary porting job — plus packaging, since PowerShell 7 has Linux
-builds and none is installed here (`/home/joshua/.local/bin/pwsh` is a shim that
+builds and none is installed here (`/home/<user>/.local/bin/pwsh` is a shim that
 execs `pwsh.exe`). Nothing here estimates that job's size; it was not measured.
 
 ## SETTLED: agy DOES write stdout under era's own spawn

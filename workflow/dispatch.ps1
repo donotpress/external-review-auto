@@ -1092,7 +1092,7 @@ function Invoke-ReviewerDispatch {
     #
     #   bulk-refresh-vpn-headless r1/r2 (2026-09-02): the driver read the silence
     #     as death and re-dispatched while r1 was still alive. Both seats paid twice.
-    #   direction-paths-2026-09-04 r1: the dispatcher was reaped by its launcher's
+    #   sample-topic-2026-09-04 r1: the dispatcher was reaped by its launcher's
     #     tool timeout at ~01:21 and nothing said so. Establishing merely WHEN it
     #     died needed process forensics and an argument from the survival of
     #     round-1-claim.json, because the log's last line was the dispatch line.

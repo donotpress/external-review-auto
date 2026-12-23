@@ -171,17 +171,17 @@ pwsh runtimes/era.ps1 -TopicSlug skill-review -IncludeFiles ~/.claude/skills/era
 
 ## Set your default reviewer
 
-**Since v1.12 a bare `/era` dispatches a three-model PANEL simultaneously** —
-Gemini 3.6 Flash (agy), Claude Opus 5 (claude CLI) and DeepSeek V4 Flash (New)
-(opencode-go). Cross-vendor on purpose: a single reviewer is a single point of
-failure, and in practice each model catches defects the others miss.
+**A bare `/era` dispatches a two-model PANEL simultaneously** — Claude Opus 5.6
+(`opus`, claude CLI) and Muse Ember 1.1 (`muse-ember`, opencode). Cross-vendor on
+purpose: a single reviewer is a single point of failure, and in practice each
+model catches defects the others miss.
 
 To **pin a personal default**, just say so in your TUI — one preset or a panel:
 
 ```
 /era set default to gemini pro high
 /era default opus
-/era set default gemini,opus,deepseek-flash,muse-spark
+/era set default opus,muse-ember
 ```
 
 This writes `config/defaults.json` inside the skill (v1.12 — previously an
@@ -194,7 +194,7 @@ than from the environment. Takes effect immediately, everywhere, with no restart
 > handing their *startup* copy to every child. Measured on one box: a variable
 > cleared from User scope, Machine scope and `HKCU\Environment` still arrived in
 > every new shell for days, because the owning terminal window predated the
-> change — silently collapsing a 3-reviewer panel to one. `config/defaults.json`
+> change — silently collapsing a multi-reviewer panel to one. `config/defaults.json`
 > therefore takes precedence over `ERA_DEFAULT_REVIEWER`, and a losing env
 > override is reported on stderr instead of being applied silently.
 
@@ -226,9 +226,9 @@ export ERA_DEFAULT_REVIEWER='gemini-pro-high'
 
 | Backend | Presets | How it works |
 |---------|---------|-------------|
-| **agy** | `gemini-pro-low` (**default**), `gemini-pro-high`, `gemini` | Bundle read on-disk; response captured from the agy session transcript, correlated by a per-dispatch **Run-ID GUID** (concurrent-safe). Model selected per-process via `--model`. |
-| **Claude CLI** | `opus`, `sonnet`, `haiku` | Bundle piped via stdin → `claude --print`. Direct stdout capture — the most robust path. The bundle *is* the prompt, so it must fit the CLI's window (**measured ~600k tokens**, appreciably less than the model's 1M API window). |
-| **opencode** | `deepseek`, `minimax` | Bundle **attached via `opencode run -f <file>` at or under 51,200 bytes; above that the model reads it from disk** (attaching truncates silently at exactly 50 KiB). Model + variant via `-m`/`--variant` — **stateless** (no `state.json` swap / mutex). |
+| **agy** | `gemini-pro-low`, `gemini-pro-high`, `gemini` | Bundle read on-disk; response captured from the agy session transcript, correlated by a per-dispatch **Run-ID GUID** (concurrent-safe). Model selected per-process via `--model`. |
+| **Claude CLI** | `opus` (**default panel**), `sonnet`, `haiku` | Bundle piped via stdin → `claude --print`. Direct stdout capture — the most robust path. The bundle *is* the prompt, so it must fit the CLI's window (**measured ~600k tokens**, appreciably less than the model's 1M API window). |
+| **opencode** | `muse-ember` (**default panel**), `deepseek`, `minimax` | Bundle **attached via `opencode run -f <file>` at or under 51,200 bytes; above that the model reads it from disk** (attaching truncates silently at exactly 50 KiB). Model + variant via `-m`/`--variant` — **stateless** (no `state.json` swap / mutex). |
 
 All CLI adapters launch their binary in a **private hidden console** (`ProcessStartInfo.CreateNoWindow=$true`), scrub agent-context env vars (`CLAUDECODE`, `AI_AGENT`, etc.) from the child's env block to avoid recursion-guard fast-exits, **tree-kill** (`Kill($true)`) on stall/timeout so no child process is orphaned, and route through a try/catch wrapper in the dispatcher so a failing adapter can't silently zero out metadata.
 
@@ -357,7 +357,7 @@ Install-Module Pester -MinimumVersion 5.0 -Force -SkipPublisherCheck   # one-tim
 Invoke-Pester -Path tests/                                              # several minutes, no network
 ```
 
-Coverage (1,430 tests across 94 files, counted by Pester discovery on 2026-10-16), including: `Get-AgyTranscriptResponse` (the highest-risk function), the agy retry loop + non-review detector, the cross-adapter process-tree-kill and shareable-sink invariants, the natural-language resolver (incl. the with/via clause acceptance table), empty-bundle/ANSI regexes, registry integrity, env-scrub blocks, and out-of-repo staging (incl. the username-absence privacy assertion). See `tests/README.md` for the full list and when to add tests.
+Coverage (1,444 tests across 95 files, counted by a full Pester run on 2026-12-23), including: `Get-AgyTranscriptResponse` (the highest-risk function), the agy retry loop + non-review detector, the cross-adapter process-tree-kill and shareable-sink invariants, the natural-language resolver (incl. the with/via clause acceptance table), empty-bundle/ANSI regexes, registry integrity, env-scrub blocks, and out-of-repo staging (incl. the username-absence privacy assertion). See `tests/README.md` for the full list and when to add tests.
 
 ## Releasing
 
