@@ -195,6 +195,8 @@ function Get-EraIgnoreSets {
         # "this exact path" and "everything under it". era emits it for unrelated
         # topics and for prior rounds' staging dirs. Also silently dropped.
         SkipExact    = [System.Collections.Generic.HashSet[string]]::new($cmp)
+        # '**/<file name glob>' -- a file name at any depth. Holds regexes.
+        SkipLeaf     = [System.Collections.Generic.List[regex]]::new()
         # What this parser could NOT read. A silently-discarded ignore pattern is
         # precisely how this bug class reproduces -- three of the five patterns
         # era generates for a staging round were being dropped without a word --
@@ -208,6 +210,10 @@ function Get-EraIgnoreSets {
         if ($n -match '^([^*]+)/\*\*$')                  { [void]$sets.SkipDirs.Add($matches[1].TrimEnd('/')); continue }
         if ($n -match '^([^*]+)/\*\.\*$')                { [void]$sets.SkipDirFiles.Add($matches[1].TrimEnd('/')); continue }
         if ($n -match '^\*(\.[^*/]+)$')                  { [void]$sets.SkipExts.Add($matches[1]); continue }
+        if ($n -match '^\*\*/([^/]+)$') {
+            $leafRegex = ConvertTo-EraLeafRegex -Glob $matches[1]
+            if ($leafRegex) { $sets.SkipLeaf.Add($leafRegex); continue }
+        }
         # Last: no wildcard anywhere. Both readings apply, as repomix applies them.
         if ($n -notmatch '\*' -and $n.Trim()) {
             $bare = $n.TrimEnd('/')
@@ -866,7 +872,11 @@ function Write-ReviewManifest {
         # REQUESTED, not approved and not successful: the cost prompt can drop
         # reviewers and dispatch can lose them, and both of those are already
         # visible in round-N-metadata.json. What was missing is the intent.
-        [string[]]$ReviewersRequested = @()
+        [string[]]$ReviewersRequested = @(),
+        # Unchanged files era added because they use a changed name. Kept apart
+        # from sources: the next round diffs against source_hashes, and a caller
+        # that drops out of this set has not been deleted.
+        [string[]]$AffectedFiles = @()
     )
     $ignoreSets = Get-EraIgnoreSets -IgnorePatterns $IgnorePatterns
     $arr = New-Object System.Collections.ArrayList
@@ -891,6 +901,7 @@ function Write-ReviewManifest {
         reviewers_requested = @($ReviewersRequested)
         files          = $arr.ToArray()
     }
+    if (@($AffectedFiles).Count -gt 0) { $manifest.affected_files = @($AffectedFiles) }
     # Anchor the round to a COMMIT. Without this there is no way, after the
     # fact, to say which code a round actually saw — and rounds get cited as
     # evidence in commit messages, where "reviewed in round N" reads as a claim
@@ -1184,6 +1195,9 @@ function Measure-EraBroadScope {
             $ext = [System.IO.Path]::GetExtension($f)
             if ($ext -and $skipExts.Contains($ext)) { continue }
             $leaf = [System.IO.Path]::GetFileName($f)
+            $skipLeaf = $false
+            foreach ($rx in $ignoreSets.SkipLeaf) { if ($rx.IsMatch($leaf)) { $skipLeaf = $true; break } }
+            if ($skipLeaf) { continue }
             $hit = $false
             foreach ($lp in $leafPatterns) { if ($leaf -like $lp) { $hit = $true; break } }
             if (-not $hit -and $pathPatterns.Count -gt 0) {

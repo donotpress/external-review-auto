@@ -203,6 +203,7 @@
     "backend": "openaicompat",
     "model_id": "deepseek-v4-pro",
     "api_base": "https://opencode.ai/zen/go/v1",
+    "session_header": "x-opencode-session",
     "api_key_env": "OPENCODE_API_KEY",
     "max_tokens": 16384,
     "pricing": {
@@ -215,8 +216,9 @@
   },
   "glm-http": {
     "backend": "openaicompat",
-    "model_id": "glm-5.1",
+    "model_id": "glm-5.3",
     "api_base": "https://opencode.ai/zen/go/v1",
+    "session_header": "x-opencode-session",
     "api_key_env": "OPENCODE_API_KEY",
     "max_tokens": 16384,
     "pricing": {
@@ -225,12 +227,13 @@
     },
     "supports_file_read": true,
     "supports_streaming": false,
-    "notes": "opencode-go GLM-5.1 via direct HTTP (OpenAI-compatible)."
+    "notes": "opencode-go GLM 5.3 via direct HTTP (OpenAI-compatible). Checked live 2026-12-26: glm-5.1 is no longer in OpenCode Go and is refused; glm-5.3 answers. Undiscounted price from https://opencode.ai/docs/zen/, read 2026-12-26."
   },
   "minimax-http": {
     "backend": "openaicompat",
-    "model_id": "minimax-m2.7",
+    "model_id": "minimax-m3",
     "api_base": "https://opencode.ai/zen/go/v1",
+    "session_header": "x-opencode-session",
     "api_key_env": "OPENCODE_API_KEY",
     "max_tokens": 16384,
     "pricing": {
@@ -239,21 +242,22 @@
     },
     "supports_file_read": true,
     "supports_streaming": false,
-    "notes": "opencode-go MiniMax M2.7 via direct HTTP (OpenAI-compatible)."
+    "notes": "opencode-go MiniMax M3 via direct HTTP (OpenAI-compatible). Checked live 2026-12-26: minimax-m2.7 is no longer in OpenCode Go and is refused; minimax-m3 answers. Undiscounted price from https://opencode.ai/docs/zen/, read 2026-12-26."
   },
   "kimi-http": {
     "backend": "openaicompat",
-    "model_id": "kimi-k2.7-code",
+    "model_id": "kimi-k3",
     "api_base": "https://opencode.ai/zen/go/v1",
+    "session_header": "x-opencode-session",
     "api_key_env": "OPENCODE_API_KEY",
     "max_tokens": 16384,
     "pricing": {
-      "input_per_m": 0.95,
-      "output_per_m": 4.0
+      "input_per_m": 3.0,
+      "output_per_m": 15.0
     },
     "supports_file_read": true,
     "supports_streaming": false,
-    "notes": "opencode-go Kimi K2.7 Code via direct HTTP (OpenAI-compatible)."
+    "notes": "opencode-go Kimi K3 via direct HTTP (OpenAI-compatible). Checked live 2026-12-26: kimi-k2.7-code is no longer in OpenCode Go and is refused; kimi-k3 answers. Undiscounted price from https://opencode.ai/docs/zen/, read 2026-12-26. About three times the k2.7-code rate."
   },
   "nvidia": {
     "backend": "openaicompat",
@@ -592,6 +596,15 @@
         "model_id": "opencode-go/glm-5",
         "variants": []
       },
+      "deepseek-v4.1-flash": {
+        "display": "DeepSeek V4.1 Flash",
+        "model_id": "opencode-go/deepseek-v4.1-flash",
+        "_variants_note": "opencode declares low/high/max (`opencode models --verbose`, 2026-12-26). 'max' is left out because it made deepseek-v4-flash spend its whole output limit on reasoning and answer nothing (see that entry); not re-tested here.",
+        "variants": [
+          "low",
+          "high"
+        ]
+      },
       "deepseek-v4-flash": {
         "display": "deepseek v4 flash",
         "model_id": "opencode-go/deepseek-v4-flash",
@@ -655,16 +668,16 @@
   },
   "deepseek-flash": {
     "backend": "opencode",
-    "model_id": "opencode-go/deepseek-v4-flash",
+    "model_id": "opencode-go/deepseek-v4.1-flash",
     "opencode_provider": "opencode-go",
     "opencode_model_family": "deepseek-v4",
     "pricing": {
-      "input_per_m": 0.14,
-      "output_per_m": 0.28
+      "input_per_m": 0.3,
+      "output_per_m": 1.2
     },
     "supports_file_read": true,
     "supports_streaming": false,
-    "notes": "opencode run -m opencode-go/deepseek-v4-flash. models.dev display name is 'DeepSeek V4 Flash (New)' \u2014 the 2026-07-31 build, NOT the 2026-04-24 one. 1M context, 384k max output, reasoning-capable. Verified 2026-08-02."
+    "notes": "opencode run -m opencode-go/deepseek-v4.1-flash. Checked live 2026-12-26: deepseek-v4-flash is no longer in OpenCode Go and is refused; deepseek-v4.1-flash answers. Undiscounted price from https://opencode.ai/docs/zen/, read 2026-12-26. The opencode CLI lists half that (0.15/0.6); the higher figure is used so the estimate does not run low."
   },
   "opus-48": {
     "backend": "claude",

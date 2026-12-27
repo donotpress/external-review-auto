@@ -10,6 +10,8 @@ Most AI code review stops at "ask one model, paste the answer." era treats a rev
 
 - **A panel, not one opinion.** One bundle goes to several reviewers at once (Gemini via agy, Claude, opencode models, or REST APIs), each response captured automatically with per-run cost caps.
 - **Non-reviews are detected, not trusted.** A prompt echoed back, a stalled stream, or narration instead of findings is classified and retried or reported, and a round where nobody produced a readable review exits non-zero.
+- **Callers come along.** A code review also bundles the unchanged files that use what the change touched. Without them, reviewers found 8 and 6 of 20 planted cross-file bugs; with them, 20 of 20 each ([method and limits](docs/assessments/2026-12-26-affected-files-ab.md)).
+- **Secret files stay home.** `.env`, `.npmrc`, `credentials.json`, private keys and similar are blocked by file name, whatever `.gitignore` says.
 - **Citations are checked.** `file:line` references are verified against the bundle the reviewer actually read, so fabricated line numbers are flagged.
 - **Tests that can fail.** When review finds a test that would still pass against a gutted implementation, the test is rewritten or removed; several releases record exactly that.
 - **It reviews itself.** Its own releases have been put through the panel, which found real defects, including a critical one; the findings are written up in [docs/release-notes.md](docs/release-notes.md).
@@ -93,8 +95,8 @@ In a TUI (Claude Code, opencode, etc.), just type:
 /era                          # review current work with default reviewer
 /era Gemini 3.1 Pro           # use Gemini 3.1 Pro (High)
 /era Opus 4.8                 # use Claude Opus
-/era deepseek v4 flash        # use DeepSeek V4 Flash
-/era deepseek                 # bare family name -> DeepSeek V4 Flash (New), the family default (v1.13)
+/era deepseek v4 pro          # use DeepSeek V4 Pro
+/era deepseek                 # bare family name -> DeepSeek V4.1 Flash, the family default
 /era deepseek pro             # ...name the tier to get V4 Pro instead
 /era my-feature with sonnet   # review topic "my-feature" with Claude Sonnet
 /era my-feature use sonnet    # same — 'use', 'with', and 'via' all split topic from reviewer
@@ -270,9 +272,9 @@ The opencode-go models are plain HTTP APIs, so they can be reached **directly** 
 | Preset | Model | Endpoint | Key |
 |---|---|---|---|
 | `deepseek-http` | deepseek-v4-pro | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
-| `glm-http` | glm-5.1 | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
-| `minimax-http` | minimax-m2.7 | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
-| `kimi-http` | kimi-k2.7-code | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
+| `glm-http` | glm-5.3 | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
+| `minimax-http` | minimax-m3 | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
+| `kimi-http` | kimi-k3 | `opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` |
 | `nvidia` | llama-3.1-70b-instruct (free NIM tier) | NVIDIA NIM | `NVIDIA_API_KEY` |
 
 - **Keys auto-resolve from opencode's `auth.json`.** If `OPENCODE_API_KEY` / `MINIMAX_API_KEY` / `NVIDIA_API_KEY` isn't in your environment, era sources it from `~/.local/share/opencode/auth.json` (subscription `type:api` entries) at dispatch — no manual key setup if you already use opencode.

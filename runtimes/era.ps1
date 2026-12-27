@@ -168,7 +168,18 @@ param(
     # optionally auto-includes related files from the spec's frontmatter.
     # Mutually exclusive with -PromptOverrideFile.
     # Additive with -IncludeFiles (spec + related + user-extras).
-    [string]$SpecReview
+    [string]$SpecReview,
+    # -ChangeBase <ref>: the commit the change under review started from. A code
+    # review also sends unchanged files that use a name the change touched (see
+    # Get-EraAffectedFiles). Without this, "the change" is the uncommitted edits
+    # to the bundled files, else the last commit.
+    [string]$ChangeBase,
+    # -NoAffectedFiles: send only the files that were asked for.
+    [switch]$NoAffectedFiles,
+    # -AllowSecretFiles <paths>: let these exact files through the secret-file
+    # block. Paths and not a switch, so consent to one fixture is not consent to
+    # the .env beside it. -Force does not do this.
+    [string[]]$AllowSecretFiles
 )
 $ErrorActionPreference = 'Stop'
 
@@ -218,6 +229,9 @@ $skillRoot = Split-Path -Parent $PSScriptRoot
 # callers shelling from bash on Windows don't trip the out-of-repo file check.
 # (After workflow.ps1 is dot-sourced so ConvertTo-EraNativePath is available.)
 if ($IncludeFiles) { $IncludeFiles = @($IncludeFiles | ForEach-Object { ConvertTo-EraNativePath $_ }) }
+
+$AllowSecretFiles = @($AllowSecretFiles | ForEach-Object { "$_" -split ',' } |
+    ForEach-Object { ($_.Trim().Trim('"', "'") -replace '\\', '/') -replace '^\./', '' } | Where-Object { $_ })
 
 if ($Force) { $env:ERA_FORCE = '1' }
 
@@ -1223,7 +1237,12 @@ Be terse. If a section is empty, write "(none)".
         $autoCandidates = @($uncommitted + $recentCommit) |
             Sort-Object -Unique |
             Where-Object { $_ -and $_.Trim() -ne '' } |
-            Where-Object { ($_ -replace '\\', '/') -notmatch '(^|/)\.external-reviews(/|$)' }
+            Where-Object { ($_ -replace '\\', '/') -notmatch '(^|/)\.external-reviews(/|$)' } |
+            Where-Object {
+                if (-not (Test-EraSecretPath -Path $_) -or $AllowSecretFiles -contains $_) { return $true }
+                Write-Host "[era] -AutoDetect: leaving out '$_' (looks like a secret file)."
+                $false
+            }
 
         if ($autoCandidates.Count -eq 0) {
             # 2026-08-09: this used to print an advisory and fall through — onto
@@ -1276,6 +1295,20 @@ Be terse. If a section is empty, write "(none)".
             $IncludeFiles = $expanded
         }
     }
+
+    # --- Secret files are refused by name, before anything is staged or bundled ---
+    $secretIncludes = @($IncludeFiles | Where-Object { $_ -and $_ -notmatch '[*?]' -and (Test-EraSecretPath -Path $_) -and
+        ($AllowSecretFiles -notcontains (("$_" -replace '\\', '/') -replace '^\./', '')) })
+    if ($secretIncludes.Count -gt 0) {
+        Stop-EraWithError ("-IncludeFiles names $($secretIncludes.Count) file(s) that look like secrets: $($secretIncludes -join ', '). " +
+            "A bundle goes to outside companies. Drop them, or if the owner of the files agrees, pass " +
+            "-AllowSecretFiles with those exact paths. -Force does NOT bypass this. Nothing was dispatched and nothing was spent.")
+    }
+    # An allowed file cannot be carved out of repomix's ignore list, so allowing
+    # one drops the name patterns; the check on the finished bundle still refuses
+    # every secret file that was not named.
+    $staticIgnore = @(Get-EraVendorIgnorePatterns)
+    if ($AllowSecretFiles.Count -eq 0) { $staticIgnore += Get-EraSecretIgnorePatterns }
 
     # --- Determine effective include list ---
     $effectiveInclude = @()
@@ -1342,7 +1375,7 @@ Be terse. If a section is empty, write "(none)".
 
     if ($isFollowUp) {
         Write-Host "[era] Round $round (diff against round $priorRound)..."
-        $diffResult = Get-ReviewDiff -ReviewDir $reviewDir -PriorRound $priorRound -CurrentFiles $effectiveInclude -RepoRoot $repoRoot -IgnorePatterns (Get-EraVendorIgnorePatterns)
+        $diffResult = Get-ReviewDiff -ReviewDir $reviewDir -PriorRound $priorRound -CurrentFiles $effectiveInclude -RepoRoot $repoRoot -IgnorePatterns $staticIgnore
         # Deletions do NOT justify a bundle. This used to require Deleted to be
         # empty as well, so a deletions-only round proceeded with
         # $effectiveInclude = @() -- and repomix reads an empty include array as
@@ -1578,7 +1611,7 @@ Be terse. If a section is empty, write "(none)".
     # NOTE: '.external-reviews/**' arrives via $artifactIgnore and stays
     # deliberately ROOT-anchored -- era's artifact dir is always at the repo
     # root, and the staging carve-out enumerates root-relative siblings.
-    $repomixIgnorePatterns = (Get-EraVendorIgnorePatterns) + $artifactIgnore
+    $repomixIgnorePatterns = $staticIgnore + $artifactIgnore
 
 
     # --- Broad-bundle consent gate (2026-08-09) -------------------------------
@@ -1700,13 +1733,54 @@ Be terse. If a section is empty, write "(none)".
             "On a -Diff round this means nothing changed; omit -Diff for a full re-bundle.")
     }
 
+    # --- Affected files: unchanged code that uses a name the change touched ----
+    # A code review only: a spec round names its own context, and the broad path
+    # already sends the repo. After the empty-include refusal above and BEFORE
+    # repomix, which embeds the prompt this appends to.
+    $affectedPaths = @()
+    $wantAffected = -not $NoAffectedFiles -and -not $usedDefaultGlobs -and
+        ($ChangeBase -or (-not $SpecReview -and ($Mode -eq 'assessment' -or $AutoDetect)))
+    if ($wantAffected -and $eraGitState) {
+        if ($ChangeBase) {
+            $null = if ($ChangeBase -notmatch '^-') { & git -C $repoRoot rev-parse --verify --quiet "$ChangeBase^{commit}" 2>$null }
+            if ($ChangeBase -match '^-' -or $LASTEXITCODE -ne 0) {
+                Stop-EraWithError "-ChangeBase '$ChangeBase' is not a commit in $repoRoot. Nothing was dispatched and nothing was spent."
+            }
+        }
+        $includeSets = Get-EraIgnoreSets -IgnorePatterns $repomixIgnorePatterns
+        $sentBytes = [long]0
+        $sentFiles = @($effectiveInclude | ForEach-Object { Expand-EraIncludePath -Entry $_ -RepoRoot $repoRoot } |
+            Where-Object { Test-EraPathInsideRoot -Path $_ -Root $repoRoot } | ForEach-Object {
+                $rel = $_.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+                if (-not (Test-EraPathIgnored -RelPath $rel -Sets $includeSets)) { $sentBytes += (Get-Item -LiteralPath $_ -Force).Length; $rel }
+            })
+        $change = Get-EraChange -RepoRoot $repoRoot -Files $sentFiles -Base $ChangeBase
+        if (-not $change) {
+            Write-Host "[era] Affected files: none added. $(if ($ChangeBase) { "No bundled file changed since $ChangeBase." } else { 'The bundled files have no uncommitted edits and are not in the last commit; pass -ChangeBase <ref> to say where the change starts.' })"
+        } else {
+            # Stay clear of the tightest measured seat ceiling (1,048,576 bytes,
+            # with line numbers and the prompt): context must not refuse a round.
+            $room = [Math]::Min([long]250000, [long]800000 - $sentBytes)
+            $affected = Get-EraAffectedFiles -RepoRoot $repoRoot -Names (Get-EraChangedNames -DiffLines $change.Lines) `
+                -Exclude $sentFiles -IgnorePatterns $repomixIgnorePatterns -MaxBytes $room
+            $affectedPaths = @($affected.Files | ForEach-Object { $_.Path })
+            if ($affectedPaths.Count -gt 0) {
+                Add-Content -LiteralPath $promptPath -Value (Format-EraAffectedSection -Change $change -Affected $affected) -Encoding utf8
+                Write-Host "[era] Affected files: added $($affectedPaths.Count) unchanged file(s), $([Math]::Round($affected.Bytes / 1KB)) KB, that use names from the $($change.Label)$(if ($affected.Dropped) { "; $($affected.Dropped) more did not fit" }). -NoAffectedFiles turns this off."
+                foreach ($a in $affected.Files) { Write-Host "[era]   $($a.Path)  ($($a.Names -join ', '))" }
+            } else {
+                Write-Host "[era] Affected files: none added; no other tracked code file uses the names from the $($change.Label)$(if ($room -le 0) { ' that would fit: the bundle is already near the size limit' })."
+            }
+        }
+    }
+
     $configData = @{
         # showLineNumbers (2026-06-10 hardening P4): reviewers fabricate
         # bundle-relative line numbers on large bundles — observed on BOTH
         # correct and incorrect claims. True per-file numbers in the bundle +
         # the citation instruction in the prompt templates kill the artifact.
         output = @{ filePath = $bundlePath; style = 'xml'; showLineNumbers = $true; instructionFilePath = $promptPath; headerText = if ($isFollowUp -and $diffResult) { "Diff bundle for $TopicSlug round $round (delta from round $priorRound)" } else { "Full bundle for $TopicSlug round $round" } }
-        include = $effectiveInclude
+        include = @($effectiveInclude) + $affectedPaths
         ignore = @{
             useGitignore = $false
             useDefaultPatterns = $false
@@ -2040,6 +2114,18 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
         Stop-EraWithError "Bundle is empty -- repomix matched 0 files.$includeHint"
     }
 
+    # Staged files are bundled under their mirror path, so an allowed absolute
+    # path has to be compared in that spelling.
+    $allowedSecrets = @($AllowSecretFiles) + @($includeRewrites.Keys | Where-Object { $AllowSecretFiles -contains ($_ -replace '\\', '/') } |
+        ForEach-Object { $includeRewrites[$_] })
+    $bundledSecrets = @(Get-EraBundledSecretPaths -BundleText "$bundleContent" -Allowed $allowedSecrets)
+    if ($bundledSecrets.Count -gt 0) {
+        Remove-Item -LiteralPath $bundlePath -Force -ErrorAction SilentlyContinue
+        Stop-EraWithError ("The bundle contained $($bundledSecrets.Count) file(s) that look like secrets: $($bundledSecrets -join ', '). " +
+            "It was deleted. Narrow -IncludeFiles, or if the owner of the files agrees, pass -AllowSecretFiles with those exact paths. " +
+            "Nothing was dispatched and nothing was spent.")
+    }
+
     # FAIL CLOSED. This was `... else { 0 }`, and 0 is the value that makes EVERY
     # seat fit: it is the sole input to Get-EraBundleDeliveryPlan below and to
     # Write-ReviewMetadata -BundleBytes. The bundle demonstrably exists at this
@@ -2149,7 +2235,7 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
 
     $approvedList = Invoke-CostPrompt -ReviewerList $reviewerList -PerReviewerCosts $perReviewerCosts -PerReviewerCaps $perReviewerCaps -AggregateCost $aggregateCost -AggregateCap 15.0
 
-    Write-ReviewManifest -ReviewDir $reviewDir -Round $round -TopicSlug $TopicSlug -PreviousRound $(if ($isFollowUp -and $diffResult) { $priorRound } else { $null }) -Files @($bundlePath, $promptPath) -SourceFiles $effectiveInclude -RepoRoot $repoRoot -GitState $eraGitState -IgnorePatterns $repomixIgnorePatterns -ReviewersRequested $reviewerList
+    Write-ReviewManifest -ReviewDir $reviewDir -Round $round -TopicSlug $TopicSlug -PreviousRound $(if ($isFollowUp -and $diffResult) { $priorRound } else { $null }) -Files @($bundlePath, $promptPath) -SourceFiles $effectiveInclude -RepoRoot $repoRoot -GitState $eraGitState -IgnorePatterns $repomixIgnorePatterns -ReviewersRequested $reviewerList -AffectedFiles $affectedPaths
 
     Write-Host "Round $round. Reviewer(s): $($approvedList -join ', ')."
 
@@ -2505,7 +2591,10 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
     $bundleFileCount = 0
     $manifestPath = Join-Path $reviewDir "round-$round-manifest.json"
     if (Test-Path -LiteralPath $manifestPath) {
-        try { $bundleFileCount = @((Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json).sources).Count } catch {}
+        try {
+            $mf = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+            $bundleFileCount = @($mf.sources).Count + @($mf.affected_files | Where-Object { $_ }).Count
+        } catch {}
     }
 
     # --- Backend health streaks (circuit breaker) ---------------------------

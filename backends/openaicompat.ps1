@@ -9,6 +9,8 @@
       - api_base       : Full URL prefix, e.g. "https://api.deepseek.com/v1"
       - api_key_env    : Name of env var holding the API key
       - model_id       : Provider's model identifier
+      - session_header : Optional header name that carries a per-review id.
+                         opencode.ai refuses requests without x-opencode-session.
       - api_key_header : Optional, defaults to "Authorization" (with "Bearer " prefix)
 
     No process spawning. No TUI. No console pollution.
@@ -76,6 +78,10 @@ function Invoke-OpenaicompatReview {
     } else {
         $headers[$authHeader] = $apiKey
     }
+    # One id per review: the retries below reuse $headers, so they stay one session.
+    if ($ModelInfo.session_header) {
+        $headers[$ModelInfo.session_header] = "era-$([guid]::NewGuid().ToString('N'))"
+    }
 
     $warnings = @()
     $exitCode = 0
@@ -94,7 +100,7 @@ function Invoke-OpenaicompatReview {
         # TimeoutSec per attempt times MaximumRetryCount below). Floor at 60s
         # so small explicit budgets are honored rather than silently raised.
         $attemptTimeoutSec = [Math]::Max(60, [Math]::Min($TimeoutSec, 180))
-        $resp = Invoke-RestMethod -Uri $url -Method Post -Body $body -Headers $headers `
+        $resp = Invoke-RestMethod -Uri $url -Method Post -Body $body -Headers $headers -UserAgent 'external-review-auto' `
                                   -TimeoutSec $attemptTimeoutSec -MaximumRetryCount 2 `
                                   -RetryIntervalSec 3 -ErrorAction Stop
 

@@ -52,7 +52,7 @@ The skill fails fast with a clear error if any dependency is missing. CLI preset
 
 - **Preflight:** before the first dispatch on a new machine, run `pwsh runtimes/era.ps1 -Doctor`. It prints one consolidated report — pwsh, ThreadJob, repomix, and every backend CLI/API key — each marked `[ OK ]` / `[MISS]` / `[ -- ]` with the exact fix command, plus a `READY` / `NOT READY` verdict. It only reports; it never installs.
 - **On any prereq error** (from `-Doctor` or a failed dispatch), surface the exact missing item and the fix command from the message, then **offer to run it for the user** — e.g. *"repomix isn't installed. Want me to run `npm install -g repomix`?"* — and only run it with their approval. **Never auto-install without asking.** The fix commands are: `Install-Module -Name Microsoft.PowerShell.ThreadJob -Force -Scope CurrentUser`, `npm install -g repomix`, the relevant backend CLI install, or `setx`/`$env:` for an API key (CLI presets reuse the user's existing login — no key needed).
-- If **no backend is available**, tell the user they need at least one (cheapest reliable: Claude **Haiku** via the `claude` CLI, or **DeepSeek V4 Flash** via opencode) before a review can run.
+- If **no backend is available**, tell the user they need at least one (cheapest reliable: Claude **Haiku** via the `claude` CLI, or **DeepSeek V4.1 Flash** via opencode) before a review can run.
 
 ### Where the default lives
 
@@ -162,11 +162,21 @@ digraph era_flow {
 | Scenario | Approach | Rationale |
 |---|---|---|
 | Spec review | `-IncludeFiles spec.md,file1.py,file2.py,...` — spec + files it references | Focused context; reviewer sees what the implementation will touch |
-| Assessment of recent changes | `-IncludeFiles` from conversation context, or `--auto-detect` | Delta-focused; avoids reviewing unrelated code |
+| Assessment of recent changes | `-Mode assessment -IncludeFiles <changed files>`, plus `-ChangeBase <ref>` when the change is more than the last commit; or `--auto-detect` | Delta-focused. era adds the unchanged files that use what changed, see *Affected files* |
 | Broad repo audit | Omit `-IncludeFiles` (era.ps1 globs ~40 extensions) | Full coverage; only for small repos or when scope is unclear — **gated, see below** |
 | Round 2+ | `--diff` + `-IncludeFiles` of changed files only | 4x cheaper; reviewer focuses on fixes, not re-reading unchanged code |
 
 **`--auto-detect` vs omit:** `--auto-detect` derives the file list from `git status` + `HEAD~1` (recent changes only). Omitting `-IncludeFiles` entirely uses broad globs across the whole repo (~40 extensions). Use `--auto-detect` when reviewing recent work; omit only when the scope is genuinely repo-wide.
+
+**Affected files (v2.12): a code review also sends the callers.** With `-Mode assessment` or `-AutoDetect`, era takes the names the change touches, finds other tracked code files that use them, and bundles those too (up to 20 files / 250 KB, rarest name first). It lists them, adds the diff to the prompt, and asks the reviewer to check each use. Reviewers that got only the changed files found 8/20 and 6/20 planted cross-file bugs; with these files, 20/20 each ([measurement](docs/assessments/2026-12-26-affected-files-ab.md)).
+
+- **Always pass `-Mode assessment` for code.** The default mode is `spec`, which does not do this.
+- **Say where the change starts** with `-ChangeBase <ref>` when it spans several commits. Without it era uses uncommitted edits to the bundled files, else the last commit, and says so when neither touches them.
+- It matches names, not meaning. A caller that reaches the code through a config file or another repo still has to be added by hand.
+- `-NoAffectedFiles` turns it off. On small commits it can raise the Opus estimate from cents to about a dollar.
+- Credential-looking values in the diff are masked, because a diff also carries removed lines.
+
+**Secret files never go in (v2.12).** `.env`, `.npmrc`, `credentials.json`, private keys and similar are blocked by name: skipped in globs, refused (exit 1) when named, and checked once more in the finished bundle. This is by file name, so a key pasted into a source file is not caught. If one of them is a harmless fixture, **ask the user**, then pass `-AllowSecretFiles <exact paths>`. `-Force` does not do this.
 
 **The broad path announces itself and is gated (2026-08-09).** Before repomix
 runs, era enumerates what the default globs actually resolve to and prints it:
@@ -192,7 +202,7 @@ repo costs ~2s rather than the 18-minute repomix crash it replaces. It is
 deliberately **not** `git ls-files`: `useGitignore=false` makes the include set a
 superset of tracked files, so git would under-report exactly the repo that hurts.
 
-**Repo-root constraint:** All `-IncludeFiles` paths are resolved relative to the repo root. Files outside the repo (e.g., the SKILL.md itself at `~/.claude/skills/...`) cannot be included. To review external files, copy them into the repo first or reference them in the prompt text.
+**Repo-root constraint:** relative `-IncludeFiles` paths are resolved from the repo root. For a file outside it, pass the full absolute path (see *Out-of-repo source files*).
 
 **Cost guidance:** Every 10K bundle tokens costs ~USD 0.01-0.03 depending on backend. A 70K-token bundle costs ~USD 0.15-0.27. Curate aggressively for iterative rounds.
 
@@ -213,7 +223,7 @@ pwsh "<skill-root>/runtimes/resolve.ps1" "<user input>"
 |---|---|
 | `gemini 3.1 pro low` | `{"Reviewer":"gemini-pro-low"}` |
 | `deepseek v4 flash` | `{"Reviewer":"deepseek","Model":"opencode-go/deepseek-v4-flash"}` |
-| `deepseek` (bare, no variant) | `{"Reviewer":"deepseek-flash"}` — **DeepSeek V4 Flash (New)** is the family default (2026-08-03) |
+| `deepseek` (bare, no variant) | `{"Reviewer":"deepseek-flash"}` — **DeepSeek V4.1 Flash** is the family default (V4 Flash left OpenCode Go; asking for it by name is refused by the provider) |
 | `deepseek pro` / `deepseek v4 pro` | `{"Reviewer":"deepseek"}` — the `deepseek` preset is `opencode-go/deepseek-v4-pro` |
 | `console-bugs use opus` | `{"Reviewer":"opus","TopicSlug":"console-bugs"}` |
 | (bare / empty) | `{"Reviewer":"opus,muse-ember"}` (the default panel) |
@@ -297,7 +307,8 @@ When round N's response contains critical issues:
 | Don't skip triage on round 3+ | Auto-pilot mode kicks in; you stop verifying claims | Validate at least one empirical claim per round, and write the verdict into `docs/assessments/seat-precision-ledger.md` — triage that is never recorded cannot tell you which seat to trust |
 | Don't tell agy-backend reviewers to "read the files" | Triggers repo exploration; the response can be a ~120-char planner preamble instead of a review | Scope it to the bundle: "Review ONLY what is in the bundle. Do NOT open, view, fetch, or read any file **outside** the bundle" (already in the -SpecReview template). The word that matters is *outside* — agy's own delivery mode is `disk-read`, so a blanket ban on reading forbids the only way it ever sees the bundle (that is what the adapter's own prompt used to say; see `docs/assessments/2026-09-02-agy-disk-read-contradiction.md`) |
 | Don't re-bundle everything on round 2+ | 4x more expensive; reviewer re-reads unchanged code | Use `--diff` + curated `-IncludeFiles` |
-| Don't pass absolute paths or paths outside the repo to `-IncludeFiles` | era.ps1 resolves relative to repo root; external paths fail with "not found" | Copy external files into the repo, or reference them in prompt text only |
+| Don't reach outside the repo with `../` in `-IncludeFiles` | Relative traversal is blocked | Pass the full absolute path; era stages a copy |
+| Don't review code without `-Mode assessment` | The default mode is `spec`, which leaves out the files that use what changed | `-Mode assessment`, plus `-ChangeBase <ref>` for more than one commit |
 | Don't call `resolve.ps1` or `era.ps1` from the `/era` shim directory | The shim is a pointer; the runtime lives at the canonical skill root | Locate skill root first (Step 0 of the workflow) |
 
 ## Usage
@@ -329,6 +340,9 @@ When round N's response contains critical issues:
 | `--spec-review <path>` | `-SpecReview <path>` | One-flag spec review: auto-fills template + bundles spec |
 | `--blind-seat <preset>` | `-BlindSeat <preset>` | Give ONE reviewer the bundle with comments blanked, while the others review the normal one. If that seat fails recoverably and the agy fallback replaces it, the fallback inherits the stripped bundle and era says so (before v2.8 it silently got the sighted one, and the v2.7 fix for that was a no-op — the override map is keyed by preset and the fallback's preset is excluded from the round by construction). Attacks premise-blindness: a bare number invites *"where did this come from?"*, an explained number suppresses it. Line numbers are preserved, so `file:line` citations from that seat stay valid. Evidence: an A/B at n=1 per cell showed a direction, and a 20-cell replication across two subjects with blinded scoring **did not reproduce it** — zero difference on the only model measured at n=4 in both arms, both pairs reversing on the second subject, and two scorers of the same four files disagreeing by more than the effect. `-BlindSeat` rests on its argument, not on a measurement; see `docs/assessments/2026-09-01-blind-seat-ab.md`. Blinding also costs you findings that depend on a comment stating the intent the code violates, which is why only one seat is blinded. |
 | `--premise-check` | `-PremiseCheck` | Append a premise-checking section to this round's prompt (applied *after* any `-Diff` merge, which used to discard it): which numbers were never measured, which documented claims no code path exercises, which tests would pass if the thing they cover were broken. Round-level (every seat sees it) — the prompt is embedded in the bundle, so a per-seat lens would need a per-seat bundle. |
+| `--change-base <ref>` | `-ChangeBase <ref>` | Where the change under review starts, for *Affected files*. Default: uncommitted edits to the bundled files, else the last commit |
+| `--no-affected-files` | `-NoAffectedFiles` | Send only the files that were asked for |
+| `--allow-secret-files <paths>` | `-AllowSecretFiles <paths>` | Let these exact files through the secret-file block. Only with the user's agreement |
 | `--force-bundle-size` | `-ForceBundleSize` | Dispatch reviewers whose delivery channel cannot carry the bundle. Without it era refuses (exit 1, nothing spent). See *Bundle delivery limits*. **`-Force` does not do this.** |
 
 ### LLM-driven file selection

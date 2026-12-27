@@ -28,3 +28,29 @@ Describe 'openaicompat reasoning_content fallback' {
         $script:capturedBody | Should -Match '4242'
     }
 }
+Describe 'openaicompat session header' {
+    BeforeEach {
+        $script:sent = $null
+        Mock -CommandName Invoke-RestMethod -MockWith {
+            $script:sent = $Headers
+            [pscustomobject]@{ choices = @([pscustomobject]@{ message = [pscustomobject]@{ content = 'ok' }; finish_reason = 'stop' }) }
+        }
+    }
+    It 'sends a per-review id in the header the preset names' {
+        # Measured 2026-12-26: opencode.ai answers MissingSessionID without it.
+        $info = @{ api_base = 'https://example.test/v1'; api_key_env = 'FAKE_KEY'; model_id = 'm'; session_header = 'x-opencode-session' }
+        Invoke-OpenaicompatReview -BundlePath $script:bundle -PromptPath $script:prompt -ResponsePath $script:resp -ModelInfo $info | Out-Null
+        $script:sent['x-opencode-session'] | Should -Match '^era-[0-9a-f]{32}$'
+    }
+    It 'sends none to a provider that did not ask' {
+        $info = @{ api_base = 'https://example.test/v1'; api_key_env = 'FAKE_KEY'; model_id = 'm' }
+        Invoke-OpenaicompatReview -BundlePath $script:bundle -PromptPath $script:prompt -ResponsePath $script:resp -ModelInfo $info | Out-Null
+        $script:sent.Keys | Should -Not -Contain 'x-opencode-session'
+    }
+    It 'every opencode.ai preset names the header' {
+        $reg = Get-Content -Raw "$PSScriptRoot/../backends/_registry.json" | ConvertFrom-Json
+        $go = @($reg.PSObject.Properties | Where-Object { "$($_.Value.api_base)" -match 'opencode\.ai' })
+        $go.Count | Should -BeGreaterThan 0
+        @($go | Where-Object { $_.Value.session_header -ne 'x-opencode-session' }).Name | Should -BeNullOrEmpty
+    }
+}

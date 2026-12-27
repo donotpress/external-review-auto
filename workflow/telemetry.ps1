@@ -555,6 +555,7 @@ function Get-EraExposureReport {
                 ReviewersRequested = @($m.reviewers_requested)
                 Destinations       = @($destinations)
                 SourcesCount       = @($m.sources).Count
+                AffectedCount      = @($m.affected_files | Where-Object { $_ }).Count
                 FilesCount         = @($m.files).Count
                 ManifestPath       = $mf.FullName
                 # A staged round's GitHead is a staging SHA that resolves
@@ -591,7 +592,7 @@ function Format-EraExposureReport {
             $verdict = if ($r.StagedResolvable -eq $false) { 'NOT RESOLVABLE' } else { 'resolvable' }
             $lines.Add("  staged from : $sShort ($verdict)")
         }
-        $lines.Add("  sources : $($r.SourcesCount) file(s), manifest files: $($r.FilesCount)  ($($r.ManifestPath))")
+        $lines.Add("  sources : $($r.SourcesCount) file(s)$(if ($r.AffectedCount) { " + $($r.AffectedCount) affected" }), manifest files: $($r.FilesCount)  ($($r.ManifestPath))")
         $lines.Add('')
     }
     $topics = @($rows | ForEach-Object { $_.TopicSlug } | Sort-Object -Unique)

@@ -66,6 +66,9 @@ function Test-EraPathIgnored {
         if ($ext -and $Sets.SkipExts.Contains($ext)) { return $true }
     }
     $segs = @($n -split '/')
+    if ($Sets.ContainsKey('SkipLeaf')) {
+        foreach ($rx in $Sets.SkipLeaf) { if ($rx.IsMatch($segs[-1])) { return $true } }
+    }
     # Directory segments only -- the last element is the file name.
     for ($i = 0; $i -lt ($segs.Count - 1); $i++) {
         if ($Sets.SkipDirNames.Contains($segs[$i])) { return $true }

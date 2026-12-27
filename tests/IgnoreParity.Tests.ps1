@@ -208,7 +208,7 @@ Describe 'a -Diff round can never hand repomix an empty include list' -Tag Unit 
         # Belt and braces: any future path that empties the list is caught too,
         # rather than silently becoming a repo-wide bundle.
         $guard  = $script:EraSrc.IndexOf('@($effectiveInclude).Count -eq 0')
-        $config = $script:EraSrc.IndexOf('include = $effectiveInclude')
+        $config = $script:EraSrc.IndexOf('include = @($effectiveInclude)')
         $guard  | Should -BeGreaterThan 0 -Because 'an empty include list is a repo-wide bundle, not an empty one'
         $config | Should -BeGreaterThan 0
         $guard  | Should -BeLessThan $config

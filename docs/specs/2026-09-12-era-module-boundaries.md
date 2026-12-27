@@ -33,6 +33,11 @@ later implementation split is a move, not a redesign. Demanded by the
    `Write-ReviewManifest`, `Copy-PrimaryResponseAlias`. Rule: metadata is
    written from result hashtables; writers never re-derive failure causes.
 
+5. **scope** (`workflow/scope.ps1`, added v2.12) — what may and must be in a
+   bundle: the secret-file names, and the unchanged files that use a changed
+   name. Rule: it decides paths and builds prompt text; it does not run
+   repomix, write artifacts or dispatch. It reads git.
+
 ## Interface rules (frozen)
 
 - R1. Results cross dispatch→metadata as plain hashtables with at least

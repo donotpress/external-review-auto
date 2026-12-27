@@ -13,4 +13,5 @@
 . (Join-Path $PSScriptRoot 'workflow/telemetry.ps1')
 . (Join-Path $PSScriptRoot 'workflow/bundle.ps1')
 . (Join-Path $PSScriptRoot 'workflow/dispatch.ps1')
+. (Join-Path $PSScriptRoot 'workflow/scope.ps1')
 
