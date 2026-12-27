@@ -359,7 +359,7 @@ Install-Module Pester -MinimumVersion 5.0 -Force -SkipPublisherCheck   # one-tim
 Invoke-Pester -Path tests/                                              # several minutes, no network
 ```
 
-Coverage (1,444 tests across 95 files, counted by a full Pester run on 2026-12-23), including: `Get-AgyTranscriptResponse` (the highest-risk function), the agy retry loop + non-review detector, the cross-adapter process-tree-kill and shareable-sink invariants, the natural-language resolver (incl. the with/via clause acceptance table), empty-bundle/ANSI regexes, registry integrity, env-scrub blocks, and out-of-repo staging (incl. the username-absence privacy assertion). See `tests/README.md` for the full list and when to add tests.
+Coverage (1,532 tests across 96 files, counted by a full Pester run on 2026-12-26), including: `Get-AgyTranscriptResponse` (the highest-risk function), the agy retry loop + non-review detector, the cross-adapter process-tree-kill and shareable-sink invariants, the natural-language resolver (incl. the with/via clause acceptance table), empty-bundle/ANSI regexes, registry integrity, env-scrub blocks, and out-of-repo staging (incl. the username-absence privacy assertion). See `tests/README.md` for the full list and when to add tests.
 
 ## Releasing
 
