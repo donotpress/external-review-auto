@@ -280,6 +280,7 @@ if ($script:UserSuppliedIncludeFiles -and @($IncludeFiles).Count -eq 0) {
 # today because there is no Set-StrictMode in this repo, but both exit-2 paths
 # now DEPEND on it being falsy, so leaving it unset is no longer merely untidy.
 $runSucceeded = $false
+$reviewRecent = $false
 # Completion receipt inputs: exit code tracked explicitly (void 2 vs success
 # 0 vs abort 1 -- see the exits below) and a round-start instant, so the
 # finally block can write round-N-done.json on EVERY path including throws.
@@ -532,7 +533,10 @@ if ($Command -eq 'review-this') {
         $SpecReview = $detectedSpec
     } elseif ($recentFiles.Count -gt 0) {
         Write-Host "[era] Dispatching review of $($recentFiles.Count) changed file(s)..."
-        $IncludeFiles = $recentFiles
+        # Same rule as -AutoDetect: a file nobody named is left out, not refused.
+        $IncludeFiles = @($recentFiles | Where-Object { -not (Test-EraSecretPath -Path $_) })
+        if ($IncludeFiles.Count -eq 0) { Stop-EraWithError 'The only recent changes are to files that look like secrets. Nothing to review.' }
+        $reviewRecent = $true
         if (-not $TopicSlug) {
             # Timestamped slug (2026-06-10 P2.3): a fixed 'review-this' slug
             # collides across unrelated sessions in .external-reviews/. NEVER
@@ -1445,7 +1449,7 @@ $($previousReviewBlock)
 
 $($changesSummary -join "`n")
 
-Only changed files are attached below.
+The changed files are attached below.
 
 ## What to review
 
@@ -1738,38 +1742,75 @@ Be terse. If a section is empty, write "(none)".
     # already sends the repo. After the empty-include refusal above and BEFORE
     # repomix, which embeds the prompt this appends to.
     $affectedPaths = @()
+    # A refused round hands its number, and its prompt, to this one.
+    $leftover = Get-Content -Raw -LiteralPath $promptPath -ErrorAction SilentlyContinue
+    if ($leftover -and $leftover.Contains($script:EraAffectedBegin)) {
+        Remove-EraAffectedSection -Prompt $leftover | Set-Content -LiteralPath $promptPath -Encoding utf8 -NoNewline
+    }
     $wantAffected = -not $NoAffectedFiles -and -not $usedDefaultGlobs -and
-        ($ChangeBase -or (-not $SpecReview -and ($Mode -eq 'assessment' -or $AutoDetect)))
-    if ($wantAffected -and $eraGitState) {
-        if ($ChangeBase) {
-            $null = if ($ChangeBase -notmatch '^-') { & git -C $repoRoot rev-parse --verify --quiet "$ChangeBase^{commit}" 2>$null }
-            if ($ChangeBase -match '^-' -or $LASTEXITCODE -ne 0) {
-                Stop-EraWithError "-ChangeBase '$ChangeBase' is not a commit in $repoRoot. Nothing was dispatched and nothing was spent."
-            }
+        ($ChangeBase -or (-not $SpecReview -and ($Mode -eq 'assessment' -or $AutoDetect -or $reviewRecent)))
+    if ($ChangeBase) {
+        if (-not $eraGitState) { Stop-EraWithError "-ChangeBase needs a git repository with a commit. Nothing was dispatched and nothing was spent." }
+        if ($ChangeBase -notmatch '^-') { $null = & git -C $repoRoot rev-parse --verify --quiet "$ChangeBase^{commit}" 2>$null }
+        if ($ChangeBase -match '^-' -or $LASTEXITCODE -ne 0) {
+            Stop-EraWithError "-ChangeBase '$ChangeBase' is not a commit in $repoRoot. Nothing was dispatched and nothing was spent."
         }
-        $includeSets = Get-EraIgnoreSets -IgnorePatterns $repomixIgnorePatterns
+        if (-not $wantAffected) { Write-Host "[era] NOTE: -ChangeBase has no effect with $(if ($NoAffectedFiles) { '-NoAffectedFiles' } else { 'a repo-wide bundle' })." }
+    }
+    if ($wantAffected -and $eraGitState) {
+        # A follow-up round reviews what changed since the round before it.
+        $changeStart = $ChangeBase
+        if (-not $changeStart -and $isFollowUp -and $diffResult) {
+            try {
+                $priorHead = (Get-Content -Raw -LiteralPath (Join-Path $reviewDir "round-$priorRound-manifest.json") | ConvertFrom-Json).git_head
+                if ($priorHead -and $priorHead -ne $eraGitState.Head) {
+                    $null = & git -C $repoRoot rev-parse --verify --quiet "$priorHead^{commit}" 2>$null
+                    if ($LASTEXITCODE -eq 0) { $changeStart = $priorHead }
+                }
+            } catch { }
+        }
+        # The secret names apply here even when -AllowSecretFiles relaxed them for
+        # repomix: nobody asked for these files, and a diff is not a named file.
+        $scopeIgnore = @($repomixIgnorePatterns) + @(Get-EraSecretIgnorePatterns)
+        $scopeSets = Get-EraIgnoreSets -IgnorePatterns $scopeIgnore
         $sentBytes = [long]0
         $sentFiles = @($effectiveInclude | ForEach-Object { Expand-EraIncludePath -Entry $_ -RepoRoot $repoRoot } |
+            ForEach-Object { [System.IO.Path]::GetFullPath($_) } |
             Where-Object { Test-EraPathInsideRoot -Path $_ -Root $repoRoot } | ForEach-Object {
-                $rel = $_.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
-                if (-not (Test-EraPathIgnored -RelPath $rel -Sets $includeSets)) { $sentBytes += (Get-Item -LiteralPath $_ -Force).Length; $rel }
+                $rel = $_.Substring([System.IO.Path]::GetFullPath($repoRoot).Length).TrimStart('\', '/') -replace '\\', '/'
+                if (-not (Test-EraPathIgnored -RelPath $rel -Sets $scopeSets)) {
+                    $sentBytes += (Get-Item -LiteralPath $_ -Force -ErrorAction SilentlyContinue).Length
+                    $rel
+                }
             })
-        $change = Get-EraChange -RepoRoot $repoRoot -Files $sentFiles -Base $ChangeBase
+        $change = Get-EraChange -RepoRoot $repoRoot -Files $sentFiles -Base $changeStart
         if (-not $change) {
-            Write-Host "[era] Affected files: none added. $(if ($ChangeBase) { "No bundled file changed since $ChangeBase." } else { 'The bundled files have no uncommitted edits and are not in the last commit; pass -ChangeBase <ref> to say where the change starts.' })"
+            Write-Host "[era] Affected files: none added. $(if ($changeStart) { "No bundled file changed since $changeStart." } else { 'The bundled files have no uncommitted edits and are not in the last commit; pass -ChangeBase <ref> to say where the change starts.' })"
         } else {
-            # Stay clear of the tightest measured seat ceiling (1,048,576 bytes,
-            # with line numbers and the prompt): context must not refuse a round.
-            $room = [Math]::Min([long]250000, [long]800000 - $sentBytes)
+            # Extra context must not get a round refused. Stay at 70% of the
+            # tightest selected channel: line numbers, tags and the prompt come on
+            # top of source bytes. 1 MB stands in for seats with no byte limit.
+            $seatPlan = Get-EraBundleDeliveryPlan -ReviewerList $reviewerList -Registry $registryHash -BundleBytes ([long]1048576) -BundleTokens 1
+            $channel = @([long]1048576) + @($seatPlan.Seats | Where-Object { $null -ne $_.LimitBytes } | ForEach-Object { [long]$_.LimitBytes }) | Measure-Object -Minimum
+            $room = [Math]::Min([long]250000, [long]($channel.Minimum * 0.7) - $sentBytes - 40000)
             $affected = Get-EraAffectedFiles -RepoRoot $repoRoot -Names (Get-EraChangedNames -DiffLines $change.Lines) `
-                -Exclude $sentFiles -IgnorePatterns $repomixIgnorePatterns -MaxBytes $room
+                -Exclude $sentFiles -IgnorePatterns $scopeIgnore -MaxBytes $room
             $affectedPaths = @($affected.Files | ForEach-Object { $_.Path })
+            $left = @(
+                if ($affected.Dropped) { "$($affected.Dropped) more did not fit" }
+                if ($affected.TooCommon.Count) { "too widely used to follow: $($affected.TooCommon -join ', ')" }
+            ) -join '; '
             if ($affectedPaths.Count -gt 0) {
-                Add-Content -LiteralPath $promptPath -Value (Format-EraAffectedSection -Change $change -Affected $affected) -Encoding utf8
-                Write-Host "[era] Affected files: added $($affectedPaths.Count) unchanged file(s), $([Math]::Round($affected.Bytes / 1KB)) KB, that use names from the $($change.Label)$(if ($affected.Dropped) { "; $($affected.Dropped) more did not fit" }). -NoAffectedFiles turns this off."
+                Add-Content -LiteralPath $promptPath -Value (Format-EraAffectedSection -Change $change -Affected $affected -NoComments:([bool]$BlindSeat)) -Encoding utf8
+                Write-Host "[era] Affected files: added $($affectedPaths.Count), $([Math]::Round($affected.Bytes / 1KB)) KB, that use names from the change ($($change.Label))$(if ($left) { "; $left" }). -NoAffectedFiles turns this off."
                 foreach ($a in $affected.Files) { Write-Host "[era]   $($a.Path)  ($($a.Names -join ', '))" }
+            } elseif ($room -le 0) {
+                Write-Host '[era] Affected files: none added; the bundle is already near the size limit of a selected reviewer.'
             } else {
-                Write-Host "[era] Affected files: none added; no other tracked code file uses the names from the $($change.Label)$(if ($room -le 0) { ' that would fit: the bundle is already near the size limit' })."
+                Write-Host "[era] Affected files: none added; $(if ($left) { $left } else { "no other tracked code file uses the names from the change ($($change.Label))" })."
+            }
+            if ($change.NotSent.Count -gt 0) {
+                Write-Host "[era] NOTE: the same change touched $($change.NotSent.Count) file(s) that are not review subjects here: $(@($change.NotSent | Select-Object -First 10) -join ', ')$(if ($change.NotSent.Count -gt 10) { ', ...' })"
             }
         }
     }
@@ -2345,6 +2386,7 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
         Write-Host "[era] $how -- bundle built and every gate passed; stopping BEFORE dispatch. Nothing was sent and nothing was spent."
         Write-Host "[era] Round $round artifacts are on disk under $reviewDir (bundle, prompt, manifest); no metadata is written because no reviewer ran."
         $runSucceeded = $true
+        $eraExitCode = 0
         exit 0
     }
 

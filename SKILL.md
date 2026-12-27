@@ -172,7 +172,9 @@ digraph era_flow {
 
 - **Always pass `-Mode assessment` for code.** The default mode is `spec`, which does not do this.
 - **Say where the change starts** with `-ChangeBase <ref>` when it spans several commits. Without it era uses uncommitted edits to the bundled files, else the last commit, and says so when neither touches them.
-- It matches names, not meaning. A caller that reaches the code through a config file or another repo still has to be added by hand.
+- It matches names, not meaning, in tracked files. A caller that reaches the code through a config file or another repo still has to be added by hand. Names used in more than 15 files are not followed; era lists them, and the files that did not fit, in the log and the prompt.
+- era notes when the same change touched files you did not include. Add those if they belong in the review.
+- A follow-up round measures the change from the previous round's commit.
 - `-NoAffectedFiles` turns it off. On small commits it can raise the Opus estimate from cents to about a dollar.
 - Credential-looking values in the diff are masked, because a diff also carries removed lines.
 

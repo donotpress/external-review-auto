@@ -33,6 +33,7 @@ function Get-EraSecretIgnorePatterns {
         '**/.npmrc', '**/.pypirc', '**/.netrc', '**/_netrc', '**/.pgpass',
         '**/.git-credentials', '**/.htpasswd',
         '**/creds.json', '**/creds.y*ml', '**/creds.toml', '**/creds.ini', '**/creds.txt',
+        '**/*.env.local', '**/access_token*.json', '**/secret.y*ml', '**/secret.toml', '**/secret.ini', '**/secret.txt',
         '**/credentials', '**/credentials.json', '**/credentials.y*ml',
         '**/credentials.toml', '**/credentials.ini', '**/credentials.txt',
         '**/secret.json', '**/secrets.json', '**/secrets.y*ml', '**/secrets.toml',
@@ -98,7 +99,10 @@ function Get-EraBundledSecretPaths {
         [string[]]$Allowed = @()
     )
     # Anchored: bundled content is line-numbered, so only repomix's own tags
-    # start a line. A test file quoting '<file path=".env">' must not match.
+    # start a line. A test file quoting '<file path=".env">' must not match, and
+    # neither must the prompt, which follows </files> and is NOT line-numbered.
+    $end = $BundleText.IndexOf("`n</files>")
+    if ($end -ge 0) { $BundleText = $BundleText.Substring(0, $end) }
     return @([regex]::Matches($BundleText, '(?m)^<file path="([^"]+)"') |
         ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) } |
         Where-Object { (Test-EraSecretPath -Path $_) -and ($Allowed -notcontains $_) } |
@@ -121,8 +125,8 @@ $script:EraCodeGlobs = @('py','pyi','js','jsx','mjs','cjs','ts','tsx','vue','sve
 $script:EraCommonWords = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
     'abstract','append','args','array','async','await','bool','boolean','break','case','catch','class','config',
     'console','const','constructor','content','continue','count','data','datetime','debug','default','delete','dict',
-    'elif','else','enum','error','event','except','exception','export','exports','extends','false','filter','final',
-    'finally','float','foreach','format','from','func','function','global','implements','import','index','input',
+    'elif','else','elseif','enum','error','event','except','exception','export','exports','extends','false','filter','final',
+    'finally','float','for','foreach','format','from','func','function','global','implements','import','index','input',
     'instanceof','interface','isinstance','items','join','kwargs','lambda','length','list','logger','logging','message',
     'module','mutable','name','namespace','none','null','number','object','open','optional','options','output','override',
     'package','param','params','parse','path','print','private','process','promise','protected','public','push','raise',
@@ -152,7 +156,8 @@ function Get-EraChange {
         the last commit. $null when neither touched them, which means era does not
         know what changed -- the caller says so rather than guessing.
     .OUTPUTS
-        @{ Label; Files; Lines } or $null
+        @{ Label; Files; Lines; NotSent } or $null. NotSent lists files the same
+        change touched that the caller is not sending in full with a diff.
     #>
     [CmdletBinding()]
     param(
@@ -165,8 +170,9 @@ function Get-EraChange {
                        @{ Label = 'last commit (HEAD~1..HEAD)'; Args = @('HEAD~1', 'HEAD') }) }
     $wanted = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Files), [System.StringComparer]::OrdinalIgnoreCase)
     foreach ($r in $ranges) {
-        $changed = @(Invoke-EraGitText -RepoRoot $RepoRoot -Arguments (@('diff', '--name-only', '--no-renames') + $r.Args + @('--')) |
-            Where-Object { $_ -and $wanted.Contains($_) })
+        $all = @(Invoke-EraGitText -RepoRoot $RepoRoot -Arguments (@('diff', '--name-only', '--no-renames') + $r.Args + @('--')) |
+            Where-Object { $_ })
+        $changed = @($all | Where-Object { $wanted.Contains($_) })
         if ($changed.Count -eq 0) { continue }
         # Windows caps a command line at ~32K characters.
         $specs = [System.Collections.Generic.List[string]]::new(); $len = 0
@@ -177,7 +183,10 @@ function Get-EraChange {
         }
         $lines = @(Invoke-EraGitText -RepoRoot $RepoRoot -Arguments (
             @('diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-U3') + $r.Args + @('--') + $specs))
-        if ($lines.Count -gt 0) { return @{ Label = $r.Label; Files = $changed; Lines = $lines } }
+        if ($lines.Count -gt 0) {
+            $shown = @($changed | Select-Object -First $specs.Count)
+            return @{ Label = $r.Label; Files = $shown; Lines = $lines; NotSent = @($all | Where-Object { $shown -notcontains $_ }) }
+        }
     }
     return $null
 }
@@ -200,7 +209,7 @@ function Get-EraChangedNames {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$DiffLines)
-    $defRe = [regex]'\b(?:def|function|class|func|fn|interface|struct|trait|enum|type)\s+([A-Za-z_][\w-]*)|^\s*(?:(?:public|private|protected|static|async|export|const|let|var)\s+)*([A-Za-z_]\w*)\s*(?:=\s*(?:async\s*)?\([^)]*\)\s*=>|\([^)]*\)\s*\{)'
+    $defRe = [regex]'\b(?:def|function|class|func|fn|interface|struct|trait|enum|type)\s+(?:\([^)]*\)\s*)?([A-Za-z_][\w-]*)|^\s*(?:[\w<>\[\].,?*&]+\s+){0,5}([A-Za-z_]\w*)\s*(?:=\s*(?:async\s*)?\([^)]*\)\s*=>|\([^)]*\)\s*\{)'
     $defined = [System.Collections.Generic.HashSet[string]]::new()
     $removed = [System.Collections.Generic.Dictionary[string, int]]::new()
     $added   = [System.Collections.Generic.Dictionary[string, int]]::new()
@@ -220,7 +229,7 @@ function Get-EraChangedNames {
             $code = [regex]::Replace($code, '''[^'']*''|"[^"]*"|`[^`]*`', { param($m) if ($m.Value -match '^.[\w-]+.$') { $m.Value } else { ' ' } })
             foreach ($m in [regex]::Matches($code, '[A-Za-z_]\w*(?:-[A-Za-z]\w*)*')) {
                 foreach ($n in @(@($m.Value) + @($m.Value -split '-') | Select-Object -Unique)) {
-                    if ($n.Length -ge 5) { $side[$n] = 1 + $(if ($side.ContainsKey($n)) { $side[$n] } else { 0 }) }
+                    if ($n.Length -ge 4) { $side[$n] = 1 + $(if ($side.ContainsKey($n)) { $side[$n] } else { 0 }) }
                 }
             }
         } else { $ctx = $line }
@@ -250,7 +259,10 @@ function Get-EraAffectedFiles {
         them matter, so it is ignored. Tests count half: they are worth sending,
         but not ahead of a caller that runs in production.
     .OUTPUTS
-        @{ Files = @(@{ Path; Names }); Bytes; Dropped }
+        @{ Files = @(@{ Path; Names }); Bytes; Dropped; TooCommon }. Dropped counts
+        files that qualified and were left out; TooCommon names what was changed
+        and is used too widely to list. Both are told to the reviewer, so "no
+        caller shown" is never read as "no caller exists".
     #>
     [CmdletBinding()]
     param(
@@ -262,7 +274,7 @@ function Get-EraAffectedFiles {
         [long]$MaxBytes = 250000,
         [int]$MaxSpread = 15
     )
-    $none = @{ Files = @(); Bytes = [long]0; Dropped = 0 }
+    $none = @{ Files = @(); Bytes = [long]0; Dropped = 0; TooCommon = @() }
     if (-not $Names -or $Names.Count -eq 0 -or $MaxBytes -le 0) { return $none }
 
     # One pass for every name: a git process per name is slow on a large repo.
@@ -284,9 +296,11 @@ function Get-EraAffectedFiles {
     $skip = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Exclude), [System.StringComparer]::OrdinalIgnoreCase)
     $sets = Get-EraIgnoreSets -IgnorePatterns $IgnorePatterns
     $score = @{}; $why = @{}
+    $tooCommon = [System.Collections.Generic.List[string]]::new()
     foreach ($word in $hits.Keys) {
         $files = @($hits[$word] | Where-Object { -not $skip.Contains($_) })
-        if ($files.Count -eq 0 -or $files.Count -gt $MaxSpread) { continue }
+        if ($files.Count -eq 0) { continue }
+        if ($files.Count -gt $MaxSpread) { if ($Names[$word] -ge 1) { $tooCommon.Add($word) }; continue }
         foreach ($f in $files) {
             if (-not $score.ContainsKey($f)) { $score[$f] = 0.0; $why[$f] = [System.Collections.Generic.List[string]]::new() }
             $score[$f] += $Names[$word] / $files.Count
@@ -297,15 +311,16 @@ function Get-EraAffectedFiles {
 
     $picked = [System.Collections.Generic.List[hashtable]]::new(); $bytes = [long]0; $dropped = 0
     foreach ($f in @($score.Keys | Sort-Object @{ Expression = { $score[$_] }; Descending = $true }, @{ Expression = { $_ } })) {
+        if ($f -match '\.min\.' -or (Test-EraPathIgnored -RelPath $f -Sets $sets)) { continue }
         # Glob characters would make repomix read the path as a pattern.
-        if ($f -match '[*?\[\]{}()!,]' -or $f -match '\.min\.' -or (Test-EraPathIgnored -RelPath $f -Sets $sets)) { continue }
+        if ($f -match '[*?\[\]{}()!,]') { $dropped++; continue }
         $item = Get-Item -LiteralPath (Join-Path $RepoRoot $f) -ErrorAction SilentlyContinue
         if (-not $item) { continue }
         if ($picked.Count -ge $MaxFiles -or ($bytes + $item.Length) -gt $MaxBytes) { $dropped++; continue }
         $picked.Add(@{ Path = $f; Names = @($why[$f] | Sort-Object { -$Names[$_] / $hits[$_].Count }, { $_ } | Select-Object -First 5) })
         $bytes += $item.Length
     }
-    return @{ Files = $picked.ToArray(); Bytes = $bytes; Dropped = $dropped }
+    return @{ Files = $picked.ToArray(); Bytes = $bytes; Dropped = $dropped; TooCommon = @($tooCommon | Sort-Object | Select-Object -First 10) }
 }
 
 function Hide-EraDiffSecrets {
@@ -318,11 +333,42 @@ function Hide-EraDiffSecrets {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines)
-    $named = [regex]'(?i)((?:api[_-]?key|secret|token|passw(?:or)?d|credential|private[_-]?key|bearer|authorization)[\w-]*["'']?\s*(?:[:=]>?|\s)\s*["''](?:Bearer |Basic )?)([^"''\s]{8,})'
-    $random = [regex]'(?<![\w/+-])(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*[a-z])(?=[\w+/=-]*\d)[\w+/=-]{28,}'
+    $key = '(?i)((?:access[_-]?key|api[_-]?key|private[_-]?key|secret|token|passw(?:or)?d|passphrase|pwd|credential|authorization)[\w-]*["'']?\s*(?:=>|[:=])\s*'
+    $rules = @(
+        # key = "value", spaces allowed
+        ($key + '["''])[^"'']{6,}(?=["''])'),
+        # key: value and KEY=value. Only a bare word with a digit in it, to the end
+        # of the line: `password = get_password()` is code, and must stay readable.
+        ($key + '(?:Bearer |Basic )?)(?=\S*\d)[\w+/=.~-]{6,}(?=\s*[,;]?\s*(?:#.*)?$)'),
+        '(?i)(\bBearer\s+)[\w+/=.~-]{8,}',
+        '(://[^/\s:@]*:)[^/\s@]{3,}(?=@)',
+        '()\b(?:AKIA|ASIA)[0-9A-Z]{16}\b',
+        '()\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|glpat|xox[abprs])[-_][\w-]{16,}',
+        '()(?<![\w/+-])(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*[a-z])(?=[\w+/=-]*\d)[\w+/=-]{28,}',
+        '()\b[0-9a-fA-F]{32,}\b'
+    )
     return @($Lines | ForEach-Object {
-        $random.Replace($named.Replace($_, '$1[hidden by era]'), '[hidden by era]')
+        $l = $_
+        foreach ($r in $rules) { $l = $l -creplace $r, '$1[hidden by era]' }
+        $l
     })
+}
+
+$script:EraAffectedBegin = '<!-- era:affected-files -->'
+$script:EraAffectedEnd   = '<!-- /era:affected-files -->'
+
+function Remove-EraAffectedSection {
+    <#
+    .SYNOPSIS
+        Drop a section left by an earlier run. Pure.
+    .DESCRIPTION
+        A round refused after its prompt was written gives its number, and that
+        prompt, to the next run. Greedy to the LAST end marker, because the diff
+        inside may quote one.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Prompt)
+    return [regex]::Replace($Prompt, '(?s)\s*' + [regex]::Escape($script:EraAffectedBegin) + '.*' + [regex]::Escape($script:EraAffectedEnd), '')
 }
 
 function Format-EraAffectedSection {
@@ -335,37 +381,47 @@ function Format-EraAffectedSection {
     param(
         [Parameter(Mandatory)][hashtable]$Change,
         [Parameter(Mandatory)][hashtable]$Affected,
+        # A blind seat must not read the comments it was spared through the diff.
+        [switch]$NoComments,
         [int]$MaxDiffChars = 40000
     )
+    $tick = { param($n) '`' + $n + '`' }
     $list = @($Affected.Files | ForEach-Object {
-        $names = @($_.Names | ForEach-Object { '`' + $_ + '`' }) -join ', '
-        '- `{0}` uses {1}' -f $_.Path, $names
+        $names = @($_.Names | ForEach-Object { & $tick $_ }) -join ', '
+        $also = if (@($Change.NotSent) -contains $_.Path) { ' (the same change also edited this file; that edit is not in the diff below)' } else { '' }
+        '- {0} uses {1}{2}' -f (& $tick $_.Path), $names, $also
     })
-    $diff = (Hide-EraDiffSecrets -Lines $Change.Lines) -join "`n"
-    $cut = ''
+    $lines = @($Change.Lines)
+    if ($NoComments) { $lines = @($lines | Where-Object { $_ -notmatch '^[ +-]\s*(#|//|/\*|\*)' }) }
+    $diff = (Hide-EraDiffSecrets -Lines $lines) -join "`n"
+    $notes = [System.Collections.Generic.List[string]]::new()
     if ($diff.Length -gt $MaxDiffChars) {
-        $cut = "`n(The diff is cut at $MaxDiffChars characters of $($diff.Length). The changed files are complete in the bundle.)"
+        $notes.Add("The diff is cut at $MaxDiffChars of $($diff.Length) characters. The changed files are complete in the bundle.")
         $diff = $diff.Substring(0, $MaxDiffChars)
     }
-    $omitted = if ($Affected.Dropped -gt 0) { "`n$($Affected.Dropped) more file(s) use these names but did not fit. Do not assume there are no other callers." } else { '' }
+    if ($Affected.Dropped -gt 0) { $notes.Add("$($Affected.Dropped) more file(s) use these names and are not in the bundle.") }
+    if (@($Affected.TooCommon).Count -gt 0) { $notes.Add("Used in too many files to include them all: $(@($Affected.TooCommon | ForEach-Object { & $tick $_ }) -join ', ').") }
+    if (@($Change.NotSent).Count -gt 0) { $notes.Add("The same change also touched $(@($Change.NotSent).Count) file(s) whose diff is not shown: $(@($Change.NotSent | Select-Object -First 15 | ForEach-Object { & $tick $_ }) -join ', ').") }
+    $noteText = if ($notes.Count) { "`n" + (@($notes | ForEach-Object { "- $_" }) -join "`n") + "`n`nDo not assume the files shown are the only callers.`n" } else { '' }
     $fence = '`' * 4
     return @"
 
+$($script:EraAffectedBegin)
 ---
 
-## Unchanged files that use what changed
+## Files that use what changed
 
-These files are in the bundle although the change does not touch them:
+era added these files because they use a name the change touches. They were not asked for as review subjects:
 
 $($list -join "`n")
-$omitted
-
+$noteText
 For every function, field, key or return value whose name, type, unit or meaning changed, check each use of it in these files. Report the uses that break as findings of this review, and cite both places. Do not review the rest of these files.
 
 The change under review ($($Change.Label)):
 
 ${fence}diff
 $diff
-${fence}$cut
+${fence}
+$($script:EraAffectedEnd)
 "@
 }

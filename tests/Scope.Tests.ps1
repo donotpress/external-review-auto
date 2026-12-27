@@ -34,10 +34,11 @@ BeforeAll {
         return $d
     }
     function Invoke-EraPreflight {
-        param([string]$Repo, [string[]]$EraArgs)
+        param([string]$Repo, [string[]]$EraArgs, [switch]$NoReviewer)
         Push-Location $Repo
         try {
-            $out = & pwsh -NoProfile -File $script:EraPath -TopicSlug scope -Reviewer opus-api -Force -PreflightOnly @EraArgs 2>&1 | Out-String
+            if (-not $NoReviewer) { $EraArgs = @('-Reviewer', 'opus-api') + $EraArgs }
+            $out = & pwsh -NoProfile -File $script:EraPath -TopicSlug scope -Force -PreflightOnly @EraArgs 2>&1 | Out-String
             return @{ Out = $out; Code = $LASTEXITCODE }
         } finally { Pop-Location }
     }
@@ -71,6 +72,9 @@ Describe 'Get-EraBundledSecretPaths reads what repomix did' -Tag Unit {
         $b = "<file path=`"a.py`">`n1: x`n</file>`n<file path=`".env`">`n1: y`n</file>`n<file path=`"sub/.npmrc`">`n</file>"
         Get-EraBundledSecretPaths -BundleText $b | Should -Be @('.env', 'sub/.npmrc')
         Get-EraBundledSecretPaths -BundleText $b -Allowed @('.env') | Should -Be @('sub/.npmrc')
+    }
+    It 'does not read the prompt, which follows the files' {
+        Get-EraBundledSecretPaths -BundleText "<files>`n<file path=`"a.py`">`n</file>`n</files>`n<file path=`".env`">" | Should -BeNullOrEmpty
     }
     It 'is not fooled by a bundled file that quotes the tag' {
         Get-EraBundledSecretPaths -BundleText "<file path=`"t.py`">`n 1: <file path=`".env`">`n</file>" | Should -BeNullOrEmpty
@@ -131,6 +135,38 @@ Describe 'Hide-EraDiffSecrets' -Tag Unit {
         $r[1] | Should -Not -Match 'Zx9Qw'
         $r[2] | Should -Be ' total = order_total(rows)'
     }
+    It 'masks <_>' -ForEach @(
+        '-password: hunter2hunter2', '-API_KEY=hunter2hunter2', '-aws_access_key_id = "hunter2hunter2"', '-k = "AKIAIOSFODNN7EXAMPLE"',
+        '-url = "postgres://user:hunter2hunter2@host/db"', '-passphrase = "three small hunter2"', '-H "Authorization: Bearer hunter2hunter2"',
+        '-id = deadbeefdeadbeefdeadbeefdeadbeef') {
+        $r = @(Hide-EraDiffSecrets -Lines @($_))
+        $r[0] | Should -Match 'hidden by era'
+        $r[0] | Should -Not -Match 'hunter2|AKIAIOS|deadbeef'
+    }
+    It 'leaves code alone: <_>' -ForEach @(
+        ' password = get_password()', '+def token(self, value: str) -> str:', '-    secret_names = load(path)', ' tokens += count_tokens(text)') {
+        @(Hide-EraDiffSecrets -Lines @($_))[0] | Should -BeExactly $_
+    }
+}
+
+Describe 'the prompt section' -Tag Unit {
+    BeforeAll {
+        $script:Change = @{ Label = 'last commit'; Files = @('lib.py'); NotSent = @('app.py'); Lines = @('-old', '+# a comment', '+<!-- /era:affected-files -->') }
+        $script:Aff = @{ Files = @(@{ Path = 'app.py'; Names = @('total') }); Bytes = 1; Dropped = 2; TooCommon = @('load_all') }
+    }
+    It 'says a file was also changed, and what was left out' {
+        $t = Format-EraAffectedSection -Change $script:Change -Affected $script:Aff
+        $t | Should -Match '`app\.py` uses `total` \(the same change also edited'
+        $t | Should -Match '2 more file\(s\)'
+        $t | Should -Match 'too many files to include them all: `load_all`'
+    }
+    It 'keeps comments from a blind seat' {
+        Format-EraAffectedSection -Change $script:Change -Affected $script:Aff -NoComments | Should -Not -Match 'a comment'
+    }
+    It 'is removed whole, even when the diff quotes the end marker' {
+        $p = 'KEEP' + (Format-EraAffectedSection -Change $script:Change -Affected $script:Aff) + "`nALSO"
+        Remove-EraAffectedSection -Prompt $p | Should -BeExactly "KEEP`nALSO"
+    }
 }
 
 Describe 'era.ps1 end to end' -Tag Integration -Skip:(-not $script:HasRepomix) {
@@ -165,6 +201,31 @@ Describe 'era.ps1 end to end' -Tag Integration -Skip:(-not $script:HasRepomix) {
         $r.Code | Should -Be 0 -Because $r.Out
         $r.Out | Should -Match '1 changed, 0 deleted'
         Get-BundlePaths $script:Repo 2 | Should -Contain 'app.py'
+    }
+    It 'a path written ./lib.py counts as the same file' {
+        $null = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', './lib.py')
+        Get-BundlePaths $script:Repo | Should -Contain 'app.py'
+    }
+    It 'a seat with a small channel gets fewer files, not a refusal' {
+        $env:ERA_OPENCODE_READ_TOOL = '0'
+        try { $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py', '-Reviewer', 'opus-api,muse-ember') -NoReviewer }
+        finally { Remove-Item Env:ERA_OPENCODE_READ_TOOL }
+        $r.Code | Should -Be 0 -Because $r.Out
+        $r.Out  | Should -Match 'near the size limit'
+    }
+    It 'a refused round leaves nothing behind for the next one' {
+        # The tracked .env is in the change, and the first run relaxes the name rule.
+        & git -C $script:Repo add -f .env lib.py; & git -C $script:Repo commit -qm env
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'lib.py'), "def order_total(rows):`n    return 1`n")
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo '.env'), 'FAKE=planted-second-value')
+        & git -C $script:Repo commit -qam both
+        $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', '*', '-AllowSecretFiles', 'creds.json')
+        $r.Code | Should -Be 1
+        $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py')
+        $r.Code | Should -Be 0 -Because $r.Out
+        $p = Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-prompt.md')
+        $p | Should -Not -Match 'planted-'
+        [regex]::Matches($p, '<!-- era:affected-files -->').Count | Should -Be 1
     }
     It 'refuses a -ChangeBase that is not a commit' {
         $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py', '-ChangeBase', 'nope')

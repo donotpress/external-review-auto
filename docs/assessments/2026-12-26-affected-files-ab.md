@@ -30,7 +30,7 @@ On 24 ordinary planted bugs, visible in the changed files themselves, era alread
 
 1. The change is `-ChangeBase..` if given, else uncommitted edits to the bundled files, else the last commit.
 2. Names come from changed lines and from the functions enclosing them. A name on added lines only is dropped, because nothing can depend on it yet. A name that was removed or redefined weighs 1. A name that only sits on an edited line weighs 0.3.
-3. One `git grep` finds the tracked code files that use those names. A name found in more than 15 files is ignored.
+3. One `git grep` finds the tracked code files that use those names. A name found in more than 15 files is not followed, and the reviewer is told which ones those were.
 4. Files are ranked by rarity of name, tests at half weight, and added up to 20 files and 250 KB.
 
 ## Limits
@@ -38,5 +38,6 @@ On 24 ordinary planted bugs, visible in the changed files themselves, era alread
 - **The sample is small and built to hit this weakness.** 20/20 is a best case, not a forecast.
 - **It matches names, not meaning.** A caller reached through a string built at run time, a config file or another repository is not found.
 - **Very common names are ignored**, so a change to a method called `get` adds nothing for that name.
+- **The size budget is an estimate.** It stays at 70% of the tightest selected reviewer's limit in source bytes, so a very unusual file could still push a full bundle over.
 - **It costs tokens.** On these small commits the estimate for `opus` went from about $0.05 to between $0.57 and $1.32 a round. `-NoAffectedFiles` turns it off.
 - **Spec reviews were not tested** and are unchanged.
