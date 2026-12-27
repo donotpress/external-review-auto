@@ -534,7 +534,11 @@ if ($Command -eq 'review-this') {
     } elseif ($recentFiles.Count -gt 0) {
         Write-Host "[era] Dispatching review of $($recentFiles.Count) changed file(s)..."
         # Same rule as -AutoDetect: a file nobody named is left out, not refused.
-        $IncludeFiles = @($recentFiles | Where-Object { -not (Test-EraSecretPath -Path $_) })
+        $IncludeFiles = @($recentFiles | Where-Object {
+            if (-not (Test-EraSecretPath -Path $_) -or $AllowSecretFiles -contains $_) { return $true }
+            Write-Host "[era] Leaving out '$_' (looks like a secret file)."
+            $false
+        })
         if ($IncludeFiles.Count -eq 0) { Stop-EraWithError 'The only recent changes are to files that look like secrets. Nothing to review.' }
         $reviewRecent = $true
         if (-not $TopicSlug) {
@@ -1009,6 +1013,16 @@ try {
     $promptPath = Join-Path $reviewDir "round-$round-prompt.md"
     $bundlePath = Join-Path $reviewDir "round-$round-bundle.xml"
     $configPath = Join-Path $reviewDir "round-$round-config.json"
+
+    # A round refused before dispatch gives its number to the next run. Its prompt
+    # must not go along: it holds that run's diff, session context and previous
+    # reviews, and every step below would add to it. A caller that hands the file
+    # back on purpose (-PromptOverrideFile) keeps it.
+    if ((Test-Path -LiteralPath (Join-Path $reviewDir "round-$round-done.json")) -and (Test-Path -LiteralPath $promptPath)) {
+        $handedBack = $PromptOverrideFile -and (Test-Path -LiteralPath $PromptOverrideFile) -and
+            ((Resolve-Path -LiteralPath $PromptOverrideFile).ProviderPath -eq (Resolve-Path -LiteralPath $promptPath).ProviderPath)
+        if (-not $handedBack) { Remove-Item -LiteralPath $promptPath -Force }
+    }
 
     $specFile = $null
     $specFile = Get-ChildItem (Join-Path $repoRoot (Get-SpecGlob)) -ErrorAction SilentlyContinue |
@@ -1742,7 +1756,7 @@ Be terse. If a section is empty, write "(none)".
     # already sends the repo. After the empty-include refusal above and BEFORE
     # repomix, which embeds the prompt this appends to.
     $affectedPaths = @()
-    # A refused round hands its number, and its prompt, to this one.
+    # Only a caller that passed an earlier round's own prompt file back has one.
     $leftover = Get-Content -Raw -LiteralPath $promptPath -ErrorAction SilentlyContinue
     if ($leftover -and $leftover.Contains($script:EraAffectedBegin)) {
         Remove-EraAffectedSection -Prompt $leftover | Set-Content -LiteralPath $promptPath -Encoding utf8 -NoNewline
@@ -1791,21 +1805,28 @@ Be terse. If a section is empty, write "(none)".
             # tightest selected channel: line numbers, tags and the prompt come on
             # top of source bytes. 1 MB stands in for seats with no byte limit.
             $seatPlan = Get-EraBundleDeliveryPlan -ReviewerList $reviewerList -Registry $registryHash -BundleBytes ([long]1048576) -BundleTokens 1
-            $channel = @([long]1048576) + @($seatPlan.Seats | Where-Object { $null -ne $_.LimitBytes } | ForEach-Object { [long]$_.LimitBytes }) | Measure-Object -Minimum
+            $channel = @([long]1048576) + @($seatPlan.Seats | Where-Object { $null -ne $_.LimitBytes } | ForEach-Object { [long]$_.LimitBytes }) +
+                @($seatPlan.Seats | Where-Object { $null -ne $_.LimitTokens } | ForEach-Object { [long]$_.LimitTokens * 3 }) | Measure-Object -Minimum
             $room = [Math]::Min([long]250000, [long]($channel.Minimum * 0.7) - $sentBytes - 40000)
-            $affected = Get-EraAffectedFiles -RepoRoot $repoRoot -Names (Get-EraChangedNames -DiffLines $change.Lines) `
+            # Names come from the MASKED diff: a removed password is one bare word,
+            # and would otherwise be searched for, printed, and lead to whatever
+            # file still holds it.
+            $masked = @(Hide-EraDiffSecrets -Lines $change.Lines | ForEach-Object { $_.Replace('[hidden by era]', ' ') })
+            $affected = Get-EraAffectedFiles -RepoRoot $repoRoot -Names (Get-EraChangedNames -DiffLines $masked) `
                 -Exclude $sentFiles -IgnorePatterns $scopeIgnore -MaxBytes $room
             $affectedPaths = @($affected.Files | ForEach-Object { $_.Path })
             $left = @(
                 if ($affected.Dropped) { "$($affected.Dropped) more did not fit" }
-                if ($affected.TooCommon.Count) { "too widely used to follow: $($affected.TooCommon -join ', ')" }
+                if ($affected.TooCommon.Count) { "too widely used to follow: $(@($affected.TooCommon | Select-Object -First 10) -join ', ')" }
             ) -join '; '
-            if ($affectedPaths.Count -gt 0) {
+            if ($affectedPaths.Count -gt 0 -or $left) {
                 Add-Content -LiteralPath $promptPath -Value (Format-EraAffectedSection -Change $change -Affected $affected -NoComments:([bool]$BlindSeat)) -Encoding utf8
+            }
+            if ($affectedPaths.Count -gt 0) {
                 Write-Host "[era] Affected files: added $($affectedPaths.Count), $([Math]::Round($affected.Bytes / 1KB)) KB, that use names from the change ($($change.Label))$(if ($left) { "; $left" }). -NoAffectedFiles turns this off."
                 foreach ($a in $affected.Files) { Write-Host "[era]   $($a.Path)  ($($a.Names -join ', '))" }
             } elseif ($room -le 0) {
-                Write-Host '[era] Affected files: none added; the bundle is already near the size limit of a selected reviewer.'
+                Write-Host '[era] Affected files: none added; no room for them within the size limit of a selected reviewer.'
             } else {
                 Write-Host "[era] Affected files: none added; $(if ($left) { $left } else { "no other tracked code file uses the names from the change ($($change.Label))" })."
             }
@@ -2167,6 +2188,20 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
             "Nothing was dispatched and nothing was spent.")
     }
 
+    # repomix's own scanner leaves a file out when its CONTENT looks like a key,
+    # and exits 0. The round would then be recorded as covering a file no reviewer
+    # saw. Say so by name, and keep it out of the manifest so the next round does
+    # not take it for reviewed.
+    $bundledNow = @(Get-EraBundledPaths -BundleText "$bundleContent")
+    $notBundled = @(@($effectiveInclude) + $affectedPaths | Where-Object { $_ -and $_ -notmatch '[*?]' } |
+        ForEach-Object { ($_ -replace '\\', '/') -replace '^\./', '' } |
+        Where-Object { $bundledNow -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Leaf) } | Sort-Object -Unique)
+    if ($notBundled.Count -gt 0) {
+        Write-Host "[era] WARNING: $($notBundled.Count) requested file(s) are NOT in the bundle, so nobody reviews them this round: $($notBundled -join ', ')"
+        Write-Host '[era]   The usual cause is repomix finding something that looks like a key inside the file. An ignore pattern can also do it.'
+        $affectedPaths = @($affectedPaths | Where-Object { $notBundled -notcontains $_ })
+    }
+
     # FAIL CLOSED. This was `... else { 0 }`, and 0 is the value that makes EVERY
     # seat fit: it is the sole input to Get-EraBundleDeliveryPlan below and to
     # Write-ReviewMetadata -BundleBytes. The bundle demonstrably exists at this
@@ -2276,7 +2311,7 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
 
     $approvedList = Invoke-CostPrompt -ReviewerList $reviewerList -PerReviewerCosts $perReviewerCosts -PerReviewerCaps $perReviewerCaps -AggregateCost $aggregateCost -AggregateCap 15.0
 
-    Write-ReviewManifest -ReviewDir $reviewDir -Round $round -TopicSlug $TopicSlug -PreviousRound $(if ($isFollowUp -and $diffResult) { $priorRound } else { $null }) -Files @($bundlePath, $promptPath) -SourceFiles $effectiveInclude -RepoRoot $repoRoot -GitState $eraGitState -IgnorePatterns $repomixIgnorePatterns -ReviewersRequested $reviewerList -AffectedFiles $affectedPaths
+    Write-ReviewManifest -ReviewDir $reviewDir -Round $round -TopicSlug $TopicSlug -PreviousRound $(if ($isFollowUp -and $diffResult) { $priorRound } else { $null }) -Files @($bundlePath, $promptPath) -SourceFiles $effectiveInclude -RepoRoot $repoRoot -GitState $eraGitState -IgnorePatterns (@($repomixIgnorePatterns) + $notBundled) -ReviewersRequested $reviewerList -AffectedFiles $affectedPaths
 
     Write-Host "Round $round. Reviewer(s): $($approvedList -join ', ')."
 
@@ -2779,6 +2814,7 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
         Write-Host "[era] ERROR: round $round produced no usable review."
         foreach ($line in $voidReport.Lines) { Write-Host $line }
         Write-Host "Artifacts kept in $reviewDir for diagnosis."
+        $eraExitCode = 2
         exit 2
     }
     elseif ($voidReport.UsableCount -lt @($reviewerList).Count) {

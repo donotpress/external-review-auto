@@ -33,7 +33,7 @@ function Get-EraSecretIgnorePatterns {
         '**/.npmrc', '**/.pypirc', '**/.netrc', '**/_netrc', '**/.pgpass',
         '**/.git-credentials', '**/.htpasswd',
         '**/creds.json', '**/creds.y*ml', '**/creds.toml', '**/creds.ini', '**/creds.txt',
-        '**/*.env.local', '**/access_token*.json', '**/secret.y*ml', '**/secret.toml', '**/secret.ini', '**/secret.txt',
+        '**/*.env.local', '**/access_token*.json', '**/refresh_token*.json', '**/secret.y*ml', '**/secret.toml', '**/secret.ini', '**/secret.txt',
         '**/credentials', '**/credentials.json', '**/credentials.y*ml',
         '**/credentials.toml', '**/credentials.ini', '**/credentials.txt',
         '**/secret.json', '**/secrets.json', '**/secrets.y*ml', '**/secrets.toml',
@@ -86,6 +86,22 @@ function Test-EraSecretPath {
     return (Test-EraPathIgnored -RelPath $Path -Sets $script:EraSecretSets)
 }
 
+function Get-EraBundledPaths {
+    <#
+    .SYNOPSIS
+        The files that are really in a finished bundle, as repomix wrote them.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$BundleText)
+    # Anchored: bundled content is line-numbered, so only repomix's own tags
+    # start a line. A test file quoting '<file path=".env">' must not match, and
+    # neither must the prompt, which follows </files> and is NOT line-numbered.
+    $end = $BundleText.IndexOf("`n</files>", [System.StringComparison]::Ordinal)
+    if ($end -ge 0) { $BundleText = $BundleText.Substring(0, $end) }
+    return @([regex]::Matches($BundleText, '(?m)^<file path="([^"]+)"') |
+        ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
+}
+
 function Get-EraBundledSecretPaths {
     <#
     .SYNOPSIS
@@ -98,13 +114,7 @@ function Get-EraBundledSecretPaths {
         [Parameter(Mandatory)][AllowEmptyString()][string]$BundleText,
         [string[]]$Allowed = @()
     )
-    # Anchored: bundled content is line-numbered, so only repomix's own tags
-    # start a line. A test file quoting '<file path=".env">' must not match, and
-    # neither must the prompt, which follows </files> and is NOT line-numbered.
-    $end = $BundleText.IndexOf("`n</files>")
-    if ($end -ge 0) { $BundleText = $BundleText.Substring(0, $end) }
-    return @([regex]::Matches($BundleText, '(?m)^<file path="([^"]+)"') |
-        ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) } |
+    return @(Get-EraBundledPaths -BundleText $BundleText |
         Where-Object { (Test-EraSecretPath -Path $_) -and ($Allowed -notcontains $_) } |
         Sort-Object -Unique)
 }
@@ -210,6 +220,16 @@ function Get-EraChangedNames {
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$DiffLines)
     $defRe = [regex]'\b(?:def|function|class|func|fn|interface|struct|trait|enum|type)\s+(?:\([^)]*\)\s*)?([A-Za-z_][\w-]*)|^\s*(?:[\w<>\[\].,?*&]+\s+){0,5}([A-Za-z_]\w*)\s*(?:=\s*(?:async\s*)?\([^)]*\)\s*=>|\([^)]*\)\s*\{)'
+    # Prose is noise: drop comments, strings that are not one bare word (a bare
+    # word is usually a key, and a renamed key breaks its readers), and lines that
+    # still read as a sentence, which is what the inside of a docstring looks like.
+    $clean = {
+        param($text)
+        $c = $text -replace '(^|\s)(#|//).*$', '' -replace '^\s*\*.*$', ''
+        $c = [regex]::Replace($c, '''[^'']*''|"[^"]*"|`[^`]*`', { param($m) if ($m.Value -match '^.[\w-]+.$') { $m.Value } else { ' ' } })
+        $words = $c -creplace '\b(?:if|elif|else|for|foreach|while|in|not|and|or|is|return|await|async|new|def|class|function|func|fn|static|public|private|protected|const|let|var|import|from|as|export|default|type|void|int|raise|throw|yield|with)\b', ';'
+        if ($words -match '[A-Za-z]+(?:[ ,]+[a-z]+){3,}') { '' } else { $c }
+    }
     $defined = [System.Collections.Generic.HashSet[string]]::new()
     $removed = [System.Collections.Generic.Dictionary[string, int]]::new()
     $added   = [System.Collections.Generic.Dictionary[string, int]]::new()
@@ -223,10 +243,7 @@ function Get-EraChangedNames {
         elseif ($line -match '^[-+]') {
             $ctx = $line.Substring(1)
             $side = if ($line[0] -eq '-') { $removed } else { $added }
-            # Prose is noise: drop comments, and strings that are not one bare word
-            # (a bare word is usually a key, and a renamed key breaks its readers).
-            $code = $ctx -replace '(^|\s)(#|//).*$', '' -replace '^\s*\*.*$', ''
-            $code = [regex]::Replace($code, '''[^'']*''|"[^"]*"|`[^`]*`', { param($m) if ($m.Value -match '^.[\w-]+.$') { $m.Value } else { ' ' } })
+            $code = & $clean $ctx
             foreach ($m in [regex]::Matches($code, '[A-Za-z_]\w*(?:-[A-Za-z]\w*)*')) {
                 foreach ($n in @(@($m.Value) + @($m.Value -split '-') | Select-Object -Unique)) {
                     if ($n.Length -ge 4) { $side[$n] = 1 + $(if ($side.ContainsKey($n)) { $side[$n] } else { 0 }) }
@@ -235,7 +252,7 @@ function Get-EraChangedNames {
         } else { $ctx = $line }
         # A brand-new definition has no existing callers.
         if ($line.StartsWith('+')) { continue }
-        foreach ($m in $defRe.Matches($ctx)) {
+        foreach ($m in $defRe.Matches((& $clean $ctx))) {
             [void]$defined.Add($(if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }))
         }
     }
@@ -320,7 +337,7 @@ function Get-EraAffectedFiles {
         $picked.Add(@{ Path = $f; Names = @($why[$f] | Sort-Object { -$Names[$_] / $hits[$_].Count }, { $_ } | Select-Object -First 5) })
         $bytes += $item.Length
     }
-    return @{ Files = $picked.ToArray(); Bytes = $bytes; Dropped = $dropped; TooCommon = @($tooCommon | Sort-Object | Select-Object -First 10) }
+    return @{ Files = $picked.ToArray(); Bytes = $bytes; Dropped = $dropped; TooCommon = @($tooCommon | Sort-Object) }
 }
 
 function Hide-EraDiffSecrets {
@@ -362,8 +379,8 @@ function Remove-EraAffectedSection {
     .SYNOPSIS
         Drop a section left by an earlier run. Pure.
     .DESCRIPTION
-        A round refused after its prompt was written gives its number, and that
-        prompt, to the next run. Greedy to the LAST end marker, because the diff
+        era.ps1 deletes a refused round's prompt. This covers the caller that
+        passes that same file back as -PromptOverrideFile. Greedy to the LAST end marker, because the diff
         inside may quote one.
     #>
     [CmdletBinding()]
@@ -392,15 +409,16 @@ function Format-EraAffectedSection {
         '- {0} uses {1}{2}' -f (& $tick $_.Path), $names, $also
     })
     $lines = @($Change.Lines)
-    if ($NoComments) { $lines = @($lines | Where-Object { $_ -notmatch '^[ +-]\s*(#|//|/\*|\*)' }) }
+    if ($NoComments) { $lines = @($lines | Where-Object { $_ -notmatch '^[ +-]\s*(#(?!include|define|if|ifdef|ifndef|else|endif|pragma|Requires|!)|//|/\*|\*(\s|/|$))' }) }
     $diff = (Hide-EraDiffSecrets -Lines $lines) -join "`n"
     $notes = [System.Collections.Generic.List[string]]::new()
+    if ($NoComments) { $notes.Add('Comment lines are left out of the diff.') }
     if ($diff.Length -gt $MaxDiffChars) {
         $notes.Add("The diff is cut at $MaxDiffChars of $($diff.Length) characters. The changed files are complete in the bundle.")
         $diff = $diff.Substring(0, $MaxDiffChars)
     }
     if ($Affected.Dropped -gt 0) { $notes.Add("$($Affected.Dropped) more file(s) use these names and are not in the bundle.") }
-    if (@($Affected.TooCommon).Count -gt 0) { $notes.Add("Used in too many files to include them all: $(@($Affected.TooCommon | ForEach-Object { & $tick $_ }) -join ', ').") }
+    if (@($Affected.TooCommon).Count -gt 0) { $notes.Add("Used in too many files to include them all: $(@($Affected.TooCommon | Select-Object -First 10 | ForEach-Object { & $tick $_ }) -join ', ')$(if ($Affected.TooCommon.Count -gt 10) { " and $($Affected.TooCommon.Count - 10) more" }).") }
     if (@($Change.NotSent).Count -gt 0) { $notes.Add("The same change also touched $(@($Change.NotSent).Count) file(s) whose diff is not shown: $(@($Change.NotSent | Select-Object -First 15 | ForEach-Object { & $tick $_ }) -join ', ').") }
     $noteText = if ($notes.Count) { "`n" + (@($notes | ForEach-Object { "- $_" }) -join "`n") + "`n`nDo not assume the files shown are the only callers.`n" } else { '' }
     $fence = '`' * 4
@@ -411,9 +429,9 @@ $($script:EraAffectedBegin)
 
 ## Files that use what changed
 
-era added these files because they use a name the change touches. They were not asked for as review subjects:
+era added these files because they use a name the change touches. A name can match by chance:
 
-$($list -join "`n")
+$(if ($list.Count) { $list -join "`n" } else { '(none are in the bundle; see the notes below)' })
 $noteText
 For every function, field, key or return value whose name, type, unit or meaning changed, check each use of it in these files. Report the uses that break as findings of this review, and cite both places. Do not review the rest of these files.
 

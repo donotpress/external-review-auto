@@ -89,7 +89,7 @@ Describe 'Get-EraChangedNames' -Tag Unit {
             '-    self.old_attribute = make_folder(target)  # prose_in_comment',
             '+    self.new_attribute = make_folder(target)',
             '+    brand_new_call()',
-            '-    log("words in a sentence")',
+            '-    log("words in a sentence")', '-    This function reading the documentation returns a total',
             '-    return {"usage_ratio": 1}', '+    return {"usage_ratio": 100}',
             '+def added_function(x):')
     }
@@ -102,7 +102,7 @@ Describe 'Get-EraChangedNames' -Tag Unit {
         $script:Names['make_folder'] | Should -Be 0.3
     }
     It 'leaves out <_>, which no existing caller can depend on or which is prose' -ForEach @(
-        'new_attribute', 'brand_new_call', 'added_function', 'prose_in_comment', 'sentence', 'return') {
+        'reading', 'documentation', 'new_attribute', 'brand_new_call', 'added_function', 'prose_in_comment', 'sentence', 'return') {
         $script:Names.ContainsKey($_) | Should -BeFalse
     }
 }
@@ -136,7 +136,7 @@ Describe 'Hide-EraDiffSecrets' -Tag Unit {
         $r[2] | Should -Be ' total = order_total(rows)'
     }
     It 'masks <_>' -ForEach @(
-        '-password: hunter2hunter2', '-API_KEY=hunter2hunter2', '-aws_access_key_id = "hunter2hunter2"', '-k = "AKIAIOSFODNN7EXAMPLE"',
+        '-password: hunter2hunter2', '-API_KEY=hunter2hunter2', '-aws_access_key_id = "hunter2hunter2"', ('-k = "AKIA' + 'IOSFODNN7EXAMPLE"'),
         '-url = "postgres://user:hunter2hunter2@host/db"', '-passphrase = "three small hunter2"', '-H "Authorization: Bearer hunter2hunter2"',
         '-id = deadbeefdeadbeefdeadbeefdeadbeef') {
         $r = @(Hide-EraDiffSecrets -Lines @($_))
@@ -211,7 +211,7 @@ Describe 'era.ps1 end to end' -Tag Integration -Skip:(-not $script:HasRepomix) {
         try { $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py', '-Reviewer', 'opus-api,muse-ember') -NoReviewer }
         finally { Remove-Item Env:ERA_OPENCODE_READ_TOOL }
         $r.Code | Should -Be 0 -Because $r.Out
-        $r.Out  | Should -Match 'near the size limit'
+        $r.Out  | Should -Match 'no room for them'
     }
     It 'a refused round leaves nothing behind for the next one' {
         # The tracked .env is in the change, and the first run relaxes the name rule.
@@ -226,6 +226,25 @@ Describe 'era.ps1 end to end' -Tag Integration -Skip:(-not $script:HasRepomix) {
         $p = Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-prompt.md')
         $p | Should -Not -Match 'planted-'
         [regex]::Matches($p, '<!-- era:affected-files -->').Count | Should -Be 1
+    }
+    It 'a removed password is not searched for, printed or sent' {
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'lib.py'), "password = `"hunter2hunter2`"`n")
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'holder.py'), "x = `"hunter2hunter2`"`n")
+        & git -C $script:Repo add lib.py holder.py; & git -C $script:Repo commit -qm a
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'lib.py'), "password = load()`n")
+        & git -C $script:Repo commit -qam b
+        $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py')
+        $r.Out | Should -Not -Match 'hunter2'
+        Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-bundle.xml') | Should -Not -Match 'hunter2'
+    }
+    It 'names a requested file that repomix dropped, and does not record it as reviewed' {
+        $key = 'AKIA' + 'Z7Q4XW2MPL9TRB3K'; $sec = 'wJalrXUtnFEMI/K7MDENG/' + 'bPxRfiCYzz9Qk3LmWe'
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'other.py'), "aws_access_key_id = `"$key`"`naws_secret_access_key = `"$sec`"`n")
+        $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', 'lib.py,other.py', '-AllowDirtyTree')
+        $r.Code | Should -Be 0 -Because $r.Out
+        $r.Out  | Should -Match 'NOT in the bundle, so nobody reviews them this round: other\.py'
+        $m = Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-manifest.json') | ConvertFrom-Json
+        @($m.source_hashes.PSObject.Properties.Name) | Should -Be @('lib.py')
     }
     It 'refuses a -ChangeBase that is not a commit' {
         $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py', '-ChangeBase', 'nope')
