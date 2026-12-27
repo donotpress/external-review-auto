@@ -1017,11 +1017,19 @@ try {
     # A round refused before dispatch gives its number to the next run. Its prompt
     # must not go along: it holds that run's diff, session context and previous
     # reviews, and every step below would add to it. A caller that hands the file
-    # back on purpose (-PromptOverrideFile) keeps it.
-    if ((Test-Path -LiteralPath (Join-Path $reviewDir "round-$round-done.json")) -and (Test-Path -LiteralPath $promptPath)) {
+    # back on purpose (-PromptOverrideFile), or edited it after the refusal, keeps
+    # it. The old prompt is renamed, never deleted: someone may have written it.
+    $donePath = Join-Path $reviewDir "round-$round-done.json"
+    if ((Test-Path -LiteralPath $donePath) -and (Test-Path -LiteralPath $promptPath)) {
         $handedBack = $PromptOverrideFile -and (Test-Path -LiteralPath $PromptOverrideFile) -and
             ((Resolve-Path -LiteralPath $PromptOverrideFile).ProviderPath -eq (Resolve-Path -LiteralPath $promptPath).ProviderPath)
-        if (-not $handedBack) { Remove-Item -LiteralPath $promptPath -Force }
+        $edited = (Get-Item -LiteralPath $promptPath).LastWriteTimeUtc -gt (Get-Item -LiteralPath $donePath).LastWriteTimeUtc
+        if (-not $handedBack -and -not $edited) {
+            $refusedPath = Join-Path $reviewDir "round-$round-prompt.refused.md"
+            try { Move-Item -LiteralPath $promptPath -Destination $refusedPath -Force -ErrorAction Stop }
+            catch { Stop-EraWithError "The prompt of the refused round $round could not be moved aside ($($_.Exception.Message)). Close whatever has '$promptPath' open and re-run. Nothing was dispatched and nothing was spent." }
+            Write-Host "[era] Round $round ended before dispatch last time; its prompt was moved to round-$round-prompt.refused.md and a new one is written."
+        }
     }
 
     $specFile = $null
@@ -2167,6 +2175,22 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
     # avoid matching the outer <files> wrapper).
     $bundleContent = if (Test-Path -LiteralPath $bundlePath) { Get-Content -Raw -LiteralPath $bundlePath -ErrorAction SilentlyContinue } else { '' }
     $fileTagCount = ([regex]::Matches($bundleContent, '<file\s+[^>]*>')).Count
+    # repomix's own scanner leaves a file out when its CONTENT looks like a key,
+    # and exits 0. The round would then be recorded as covering a file no reviewer
+    # saw. Say so by name, and keep it out of the manifest so the next round does
+    # not take it for reviewed. repomix prints the list, which covers globs; the
+    # second half catches a named file that is missing for any other reason.
+    $bundledNow = @(Get-EraBundledPaths -BundleText "$bundleContent")
+    $notBundled = @(@(Get-EraScannerDropped -RepomixOutput "$repomixResult") + @(@($effectiveInclude) + $affectedPaths |
+        Where-Object { $_ -and $_ -notmatch '[*?]' } | ForEach-Object { ($_ -replace '\\', '/') -replace '^\./', '' } |
+        Where-Object { $bundledNow -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Leaf) }) | Sort-Object -Unique)
+    if ($notBundled.Count -gt 0) {
+        Write-Host "[era] WARNING: $($notBundled.Count) file(s) are NOT in the bundle, so nobody reviews them this round: $($notBundled -join ', ')"
+        Write-Host '[era]   The usual cause is repomix finding something that looks like a key inside the file. An ignore pattern can also do it.'
+        if (@($bundledNow | Where-Object { $affectedPaths -notcontains $_ }).Count -eq 0) {
+            Stop-EraWithError "None of the files to review could be bundled (see the warning above). Nothing was dispatched and nothing was spent."
+        }
+    }
     if ($fileTagCount -eq 0) {
         $includeHint = if ($IncludeFiles -and $IncludeFiles.Count -gt 0) {
             "`n`nYou passed -IncludeFiles: $($IncludeFiles -join ', ')`nrepomix only includes files INSIDE the repo root ($repoRoot). Absolute paths outside the repo, tilde-prefixed paths that didn't expand, and typo'd globs all silently produce an empty bundle.`n`nFix: use paths relative to '$repoRoot', or run `/era` from a directory whose repo root contains the files you want to bundle."
@@ -2188,18 +2212,17 @@ Do not pad this section. Three grounded answers beat twelve speculative ones.
             "Nothing was dispatched and nothing was spent.")
     }
 
-    # repomix's own scanner leaves a file out when its CONTENT looks like a key,
-    # and exits 0. The round would then be recorded as covering a file no reviewer
-    # saw. Say so by name, and keep it out of the manifest so the next round does
-    # not take it for reviewed.
-    $bundledNow = @(Get-EraBundledPaths -BundleText "$bundleContent")
-    $notBundled = @(@($effectiveInclude) + $affectedPaths | Where-Object { $_ -and $_ -notmatch '[*?]' } |
-        ForEach-Object { ($_ -replace '\\', '/') -replace '^\./', '' } |
-        Where-Object { $bundledNow -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Leaf) } | Sort-Object -Unique)
+    # Tell the reviewers too: the prompt says every file is included.
     if ($notBundled.Count -gt 0) {
-        Write-Host "[era] WARNING: $($notBundled.Count) requested file(s) are NOT in the bundle, so nobody reviews them this round: $($notBundled -join ', ')"
-        Write-Host '[era]   The usual cause is repomix finding something that looks like a key inside the file. An ignore pattern can also do it.'
         $affectedPaths = @($affectedPaths | Where-Object { $notBundled -notcontains $_ })
+        $gapNote = "`n`n## Files missing from this bundle`n`nThese were requested but could not be included, even where the text above lists them: $(@($notBundled | ForEach-Object { '`' + $_ + '`' }) -join ', '). Do not report on their contents, and say in your review that they were not covered.`n"
+        $at = $bundleContent.LastIndexOf('</instruction>', [System.StringComparison]::Ordinal)
+        if ($at -ge 0) {
+            Add-Content -LiteralPath $promptPath -Value $gapNote -Encoding utf8
+            $bundleContent = $bundleContent.Insert($at, $gapNote)
+            [System.IO.File]::WriteAllText($bundlePath, $bundleContent, [System.Text.UTF8Encoding]::new($false))
+            if ($null -ne $bundleBytesForEstimate) { $bundleBytesForEstimate = [long](Get-Item -LiteralPath $bundlePath).Length }
+        }
     }
 
     # FAIL CLOSED. This was `... else { 0 }`, and 0 is the value that makes EVERY

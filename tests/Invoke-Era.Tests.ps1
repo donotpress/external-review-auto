@@ -155,12 +155,12 @@ try {
     It 'still blocks relative path traversal' {
         $tmpDir = Join-Path $env:TEMP "era-test-p6b-$(New-Guid)"
         New-Item -ItemType Directory -Path (Join-Path $tmpDir 'sub/.git') -Force | Out-Null
-        Set-Content -Path (Join-Path $tmpDir 'secret.txt') -Value 'outside'
+        Set-Content -Path (Join-Path $tmpDir 'outside.txt') -Value 'outside'
         try {
             $output = & pwsh -NonInteractive -Command @"
 Set-Location '$(Join-Path $tmpDir 'sub')'
 try {
-    & '$($script:EraPath)' -TopicSlug 'p6-test' -IncludeFiles '../secret.txt' -Force 2>&1 | Out-String
+    & '$($script:EraPath)' -TopicSlug 'p6-test' -IncludeFiles '../outside.txt' -Force 2>&1 | Out-String
 } catch {
     Write-Output "CAUGHT: `$(`$_.Exception.Message)"
 }

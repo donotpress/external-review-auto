@@ -135,9 +135,12 @@ Describe 'Hide-EraDiffSecrets' -Tag Unit {
         $r[1] | Should -Not -Match 'Zx9Qw'
         $r[2] | Should -Be ' total = order_total(rows)'
     }
+    It 'a signature with four plain parameters is not taken for a sentence' {
+        (Get-EraChangedNames -DiffLines @('@@ -1 +1 @@', '-def region_total(rows, rate, currency, region):')).Keys | Should -Contain 'region_total'
+    }
     It 'masks <_>' -ForEach @(
         '-password: hunter2hunter2', '-API_KEY=hunter2hunter2', '-aws_access_key_id = "hunter2hunter2"', ('-k = "AKIA' + 'IOSFODNN7EXAMPLE"'),
-        '-url = "postgres://user:hunter2hunter2@host/db"', '-passphrase = "three small hunter2"', '-H "Authorization: Bearer hunter2hunter2"',
+        ('-url = "postgres:' + '//user:hunter2hunter2@host/db"'), '-passphrase = "three small hunter2"', '-H "Authorization: Bearer hunter2hunter2"',
         '-id = deadbeefdeadbeefdeadbeefdeadbeef') {
         $r = @(Hide-EraDiffSecrets -Lines @($_))
         $r[0] | Should -Match 'hidden by era'
@@ -243,8 +246,41 @@ Describe 'era.ps1 end to end' -Tag Integration -Skip:(-not $script:HasRepomix) {
         $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', 'lib.py,other.py', '-AllowDirtyTree')
         $r.Code | Should -Be 0 -Because $r.Out
         $r.Out  | Should -Match 'NOT in the bundle, so nobody reviews them this round: other\.py'
+        # The reviewer is told as well, inside the instructions.
+        Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-bundle.xml') |
+            Should -Match '(?s)Files missing from this bundle.*other\.py.*</instruction>'
         $m = Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-manifest.json') | ConvertFrom-Json
         @($m.source_hashes.PSObject.Properties.Name) | Should -Be @('lib.py')
+    }
+    It 'reports a file dropped from a glob, and refuses a round with nothing left to review' {
+        $url = 'postgres:' + '//user:hunter2hunter2@host/db'
+        [System.IO.File]::WriteAllText((Join-Path $script:Repo 'other.py'), "url = `"$url`"`n")
+        $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', '*.py', '-AllowDirtyTree')
+        $r.Code | Should -Be 0 -Because $r.Out
+        $r.Out  | Should -Match 'this round: other\.py'
+        $m = Get-Content -Raw (Join-Path $script:Repo '.external-reviews/scope/round-1-manifest.json') | ConvertFrom-Json
+        @($m.source_hashes.PSObject.Properties.Name) | Should -Not -Contain 'other.py'
+        Remove-Item -Recurse -Force (Join-Path $script:Repo '.external-reviews')
+        $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', 'other.py', '-AllowDirtyTree')
+        $r.Code | Should -Be 1 -Because $r.Out
+        $r.Out  | Should -Match 'None of the files to review could be bundled'
+    }
+    It 'moves the prompt of a refused round aside, but keeps one edited since' {
+        $dir = Join-Path $script:Repo '.external-reviews/scope'
+        $null = New-Item -ItemType Directory -Force $dir
+        $p = Join-Path $dir 'round-1-prompt.md'; $d = Join-Path $dir 'round-1-done.json'
+        Set-Content $d '{}'; Set-Content $p 'OLD PROMPT'
+        (Get-Item $p).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+        $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', 'lib.py')
+        $r.Code | Should -Be 0 -Because $r.Out
+        Get-Content -Raw (Join-Path $dir 'round-1-prompt.refused.md') | Should -Match 'OLD PROMPT'
+        Get-Content -Raw $p | Should -Not -Match 'OLD PROMPT'
+
+        Remove-Item -Recurse -Force $dir; $null = New-Item -ItemType Directory -Force $dir
+        Set-Content $p 'MY PROMPT'; Set-Content $d '{}'
+        (Get-Item $d).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+        $r = Invoke-EraPreflight $script:Repo @('-IncludeFiles', 'lib.py')
+        Get-Content -Raw $p | Should -Match 'MY PROMPT'
     }
     It 'refuses a -ChangeBase that is not a commit' {
         $r = Invoke-EraPreflight $script:Repo @('-Mode', 'assessment', '-IncludeFiles', 'lib.py', '-ChangeBase', 'nope')

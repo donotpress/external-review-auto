@@ -102,6 +102,19 @@ function Get-EraBundledPaths {
         ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
 }
 
+function Get-EraScannerDropped {
+    <#
+    .SYNOPSIS
+        The files repomix says it left out because their content looks like a key. Pure.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$RepomixOutput)
+    $text = $RepomixOutput -replace '\x1b\[[0-9;?]*[A-Za-z]', ''
+    $m = [regex]::Match($text, '(?s)suspicious file\(s\) detected and excluded from the output:(.*?)(?:These files have been excluded|$)')
+    if (-not $m.Success) { return @() }
+    return @([regex]::Matches($m.Groups[1].Value, '(?m)^\s*\d+\.\s+(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value -replace '\\', '/' })
+}
+
 function Get-EraBundledSecretPaths {
     <#
     .SYNOPSIS
@@ -228,7 +241,9 @@ function Get-EraChangedNames {
         $c = $text -replace '(^|\s)(#|//).*$', '' -replace '^\s*\*.*$', ''
         $c = [regex]::Replace($c, '''[^'']*''|"[^"]*"|`[^`]*`', { param($m) if ($m.Value -match '^.[\w-]+.$') { $m.Value } else { ' ' } })
         $words = $c -creplace '\b(?:if|elif|else|for|foreach|while|in|not|and|or|is|return|await|async|new|def|class|function|func|fn|static|public|private|protected|const|let|var|import|from|as|export|default|type|void|int|raise|throw|yield|with)\b', ';'
-        if ($words -match '[A-Za-z]+(?:[ ,]+[a-z]+){3,}') { '' } else { $c }
+        # Four plain words in a row, and no code punctuation: a signature such as
+        # `def total(rows, rate, currency, region):` is not a sentence.
+        if ($c -notmatch '[(){}\[\]=;]' -and $words -match '[A-Za-z]+(?: +[a-z]+){3,}') { '' } else { $c }
     }
     $defined = [System.Collections.Generic.HashSet[string]]::new()
     $removed = [System.Collections.Generic.Dictionary[string, int]]::new()
@@ -379,7 +394,7 @@ function Remove-EraAffectedSection {
     .SYNOPSIS
         Drop a section left by an earlier run. Pure.
     .DESCRIPTION
-        era.ps1 deletes a refused round's prompt. This covers the caller that
+        era.ps1 moves a refused round's prompt aside. This covers the caller that
         passes that same file back as -PromptOverrideFile. Greedy to the LAST end marker, because the diff
         inside may quote one.
     #>
